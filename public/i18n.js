@@ -535,8 +535,8 @@ const catalog = Object.freeze({
   "Send email code": ["寄送郵件驗證碼","メールで確認コードを送信","E-Mail-Code senden","Envoyer le code par e-mail","Enviar código por correo"],
   "Send SMS code": ["發送簡訊驗證碼","SMSで確認コードを送信","SMS-Code senden","Envoyer le code par SMS","Enviar código por SMS"],
   "Verification code requested.": ["已請求驗證碼。","確認コードをリクエストしました。","Bestätigungscode wurde angefordert.","Le code de vérification a été demandé.","Se solicitó el código de verificación."],
-  "Offline email code file": ["離線示範的郵件驗證碼在 data/last-email-code.txt。","オフラインデモのメール確認コードは data/last-email-code.txt にあります。","Der E-Mail-Code der Offline-Demo steht in data/last-email-code.txt.","Le code e-mail de la démo se trouve dans data/last-email-code.txt.","El código de correo de la demostración está en data/last-email-code.txt."],
-  "Offline SMS code file": ["離線示範的簡訊驗證碼在 data/last-sms-code.txt。","オフラインデモのSMS確認コードは data/last-sms-code.txt にあります。","Der SMS-Code der Offline-Demo steht in data/last-sms-code.txt.","Le code SMS de la démo se trouve dans data/last-sms-code.txt.","El código SMS de la demostración está en data/last-sms-code.txt."],
+  "Offline email verification code: data/last-email-code.txt": ["離線示範的郵件驗證碼在 data/last-email-code.txt。","オフラインデモのメール確認コードは data/last-email-code.txt にあります。","Der E-Mail-Code der Offline-Demo steht in data/last-email-code.txt.","Le code e-mail de la démo se trouve dans data/last-email-code.txt.","El código de correo de la demostración está en data/last-email-code.txt."],
+  "Offline SMS verification code: data/last-sms-code.txt": ["離線示範的簡訊驗證碼在 data/last-sms-code.txt。","オフラインデモのSMS確認コードは data/last-sms-code.txt にあります。","Der SMS-Code der Offline-Demo steht in data/last-sms-code.txt.","Le code SMS de la démo se trouve dans data/last-sms-code.txt.","El código SMS de la demostración está en data/last-sms-code.txt."],
   "Check your email for the verification code.": ["請查看電子郵件中的驗證碼。","メールで確認コードを確認してください。","Prüfen Sie Ihre E-Mails auf den Bestätigungscode.","Consultez votre boîte e-mail pour obtenir le code.","Revise su correo para obtener el código de verificación."],
   "Check your SMS for the verification code.": ["請查看簡訊中的驗證碼。","SMSで確認コードを確認してください。","Prüfen Sie Ihre SMS auf den Bestätigungscode.","Consultez vos SMS pour obtenir le code.","Revise sus SMS para obtener el código."],
   "Sign-in method": ["登入方式","ログイン方法","Anmeldemethode","Méthode de connexion","Método de inicio de sesión"],
@@ -581,6 +581,10 @@ const catalog = Object.freeze({
   "This action requires an account.": ["此操作需要登入帳戶。","この操作にはアカウントが必要です。","Diese Aktion erfordert ein Konto.","Cette action nécessite un compte.","Esta acción requiere una cuenta."],
   "This phone is already linked at this hospital.": ["這個手機號碼已在該院區綁定。","この電話番号はこの病院ですでに登録されています。","Diese Telefonnummer ist in diesem Krankenhaus bereits verknüpft.","Ce numéro est déjà associé à un compte dans cet hôpital.","Este teléfono ya está vinculado en este hospital."],
   "Verification delivery is unavailable.": ["目前無法傳送驗證碼。","確認コードを送信できません。","Der Bestätigungscode kann gerade nicht zugestellt werden.","L’envoi du code de vérification est indisponible.","El envío del código de verificación no está disponible."],
+  "Send verification code": ["發送驗證碼","確認コードを送信","Bestätigungscode senden","Envoyer le code de vérification","Enviar código de verificación"],
+  "Use password": ["使用密碼","パスワードでログイン","Passwort verwenden","Utiliser le mot de passe","Usar contraseña"],
+  "Use verification code": ["使用驗證碼","確認コードでログイン","Bestätigungscode verwenden","Utiliser un code de vérification","Usar código de verificación"],
+  "Use the operator key on this hospital server.": ["請在此醫院伺服器上使用管理金鑰。","この病院サーバーで管理キーを使用してください。","Verwenden Sie auf diesem Krankenhausserver den Verwaltungsschlüssel.","Utilisez la clé de gestion sur ce serveur hospitalier.","Use la clave de administración en este servidor del hospital."],
 });
 
 export function translate(locale, key, values = {}) {

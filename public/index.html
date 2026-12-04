@@ -10,7 +10,12 @@
 <body>
   <a class="skip-link" href="#main" data-i18n="Skip to content">Skip to content</a>
   <header class="masthead">
-    <div class="identity"><span class="wordmark" aria-hidden="true">+</span><div>Clinic Roster<small data-i18n="Hospital operations">Hospital operations</small></div></div>
+    <div class="masthead-start">
+      <button type="button" id="account-entry" class="account-avatar" hidden>
+        <span class="account-glyph" aria-hidden="true"></span>
+      </button>
+      <div class="identity"><span class="wordmark" aria-hidden="true">+</span><div>Clinic Roster<small data-i18n="Hospital operations">Hospital operations</small></div></div>
+    </div>
     <div class="context">
       <label id="clinic-setting"><span data-i18n="Hospital">Hospital</span><select id="clinic"></select></label>
       <label id="role-setting"><span data-i18n="Demo role">Demo role</span><select id="role"><option value="admin" data-i18n="Administrator">Administrator</option><option value="staff" data-i18n="Staff">Staff</option><option value="client" data-i18n="Client">Client</option></select></label>

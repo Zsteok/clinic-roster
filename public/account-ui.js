@@ -4,6 +4,7 @@ export function createAccountUI(ui) {
   let screen = 'login';
   let clinic;
   let method = 'email';
+  let credential = 'code';
   let identity = '';
   let challenge;
   let feedback = '';
@@ -68,50 +69,86 @@ export function createAccountUI(ui) {
       { inputMode: 'numeric', autoComplete: 'one-time-code', pattern: '[0-9]{6}', maxLength: 6 });
   }
 
+  function trustChoice() {
+    const trust = el('input');
+    Object.assign(trust, { type: 'checkbox', name: 'trust' });
+    const row = labeled('Trust this device for 30 days', trust);
+    row.className = 'trust-choice';
+    return row;
+  }
+
   function sendHint(channel) {
     const selected = ui.deliveryModes()[channel];
-    if (selected === 'local') return el('p', t(channel === 'email' ? 'Offline email code file' : 'Offline SMS code file'));
+    if (selected === 'local') return el('p', t(channel === 'email' ? 'Offline email verification code: data/last-email-code.txt' : 'Offline SMS verification code: data/last-sms-code.txt'));
     if (selected === 'unavailable') return el('p', t('Verification delivery is unavailable.'));
     return el('p', t(channel === 'email' ? 'Check your email for the verification code.' : 'Check your SMS for the verification code.'));
   }
 
-  function entry() {
+  function entry(reset = false) {
+    if (reset) {
+      screen = 'login';
+      credential = 'code';
+      feedback = '';
+    }
     ui.entryHeading();
     const pane = el('section', null, 'panel account-panel');
-    const links = actions(
-      button('Sign in', () => go('login')),
-      button('Create account', () => go('register')),
-      button('Hospital operator', () => go('operator')),
-    );
-    if (screen !== 'verify') {
-      links.children[['login', 'register', 'operator'].indexOf(screen)]?.setAttribute('aria-current', 'page');
+    const pageMode = ui.operatorPage() ? 'operator' : screen;
+    if (!ui.operatorPage()) {
+      const links = actions(
+        button('Sign in', () => go('login')),
+        button('Create account', () => go('register')),
+      );
+      links.children[pageMode === 'register' ? 1 : 0].setAttribute('aria-current', 'page');
+      pane.append(links);
     }
-    pane.append(links);
     const heading = el('h2', t({
       login: 'Sign in',
       register: 'Create account',
       verify: 'Verify sign-in',
       operator: 'Hospital operator',
-    }[screen]));
+    }[pageMode]));
     const form = el('form', null, 'account-form');
-    if (screen !== 'verify') form.append(hospital());
-    if (screen === 'login') {
+    if (pageMode !== 'verify') form.append(hospital());
+    if (pageMode === 'login') {
       const mode = options('kind', 'Sign-in method', [['email', t('Email')], ['phone', t('Verified phone')]], method);
       function identityInput(value) {
         return input('identity', value === 'email' ? 'Email' : 'Phone with country code', value === 'email' ? 'email' : 'tel',
           { value: identity, autoComplete: 'username' });
       }
       let identifier = identityInput(method);
+      let hint = sendHint(method === 'email' ? 'email' : 'sms');
       mode.querySelector('select').addEventListener('change', (event) => {
         method = event.target.value;
         identity = '';
         const replacement = identityInput(method);
         identifier.replaceWith(replacement);
         identifier = replacement;
+        if (credential === 'code') {
+          const replacementHint = sendHint(method === 'email' ? 'email' : 'sms');
+          hint.replaceWith(replacementHint);
+          hint = replacementHint;
+          form.elements.code.value = '';
+          status('');
+        }
       });
-      form.append(mode, identifier, input('password', 'Password', 'password', { autoComplete: 'current-password', maxLength: 128 }));
+      form.append(mode, identifier);
+      if (credential === 'code') {
+        const request = button('Send verification code', () => {
+          if (!identifier.querySelector('input').reportValidity()) return;
+          const { clinic: chosen, kind, identity: destination } = Object.fromEntries(new FormData(form));
+          clinic = chosen;
+          identity = destination;
+          perform(async () => {
+            await api('/auth/send-login-code', null, { clinic, kind, identity });
+            status(t('Verification code requested.'));
+          });
+        });
+        form.append(actions(request), hint, codeField(), trustChoice());
+      } else {
+        form.append(input('password', 'Password', 'password', { autoComplete: 'current-password', maxLength: 128 }));
+      }
     }
-    if (screen === 'register') {
+    if (pageMode === 'register') {
       const email = input('email', 'Email', 'email', { autoComplete: 'email', value: method === 'email' ? identity : '' });
       const requestCode = button('Send email code', () => {
         const emailField = email.querySelector('input');
@@ -127,27 +164,31 @@ export function createAccountUI(ui) {
         input('name', 'Full name', 'text', { autoComplete: 'name', maxLength: 80 }), email, actions(requestCode), sendHint('email'),
         codeField(), input('password', 'Password', 'password', { autoComplete: 'new-password', minLength: 10, maxLength: 128 }));
     }
-    if (screen === 'verify') {
-      const trust = el('input');
-      Object.assign(trust, { type: 'checkbox', name: 'trust' });
-      const row = labeled('Trust this device for 30 days', trust);
-      row.className = 'trust-choice';
-      form.append(sendHint('email'), codeField(), row);
-    }
-    if (screen === 'operator') {
+    if (pageMode === 'verify') form.append(sendHint('email'), codeField(), trustChoice());
+    if (pageMode === 'operator') {
       form.append(input('key', 'Local operator key', 'password', { maxLength: 128, autoComplete: 'off' }),
         el('p', t('Find the local operator key in the project data folder.')));
     }
 
-    const caption = t({ login: 'Sign in', register: 'Create account', verify: 'Verify and sign in', operator: 'Enter management workspace' }[screen]);
+    const caption = t({ login: 'Sign in', register: 'Create account', verify: 'Verify and sign in', operator: 'Enter management workspace' }[pageMode]);
     const submit = el('button', caption, 'primary');
     submit.type = 'submit';
     const submitRow = actions(submit);
-    if (screen === 'verify') submitRow.append(button('Back to sign in', () => go('login')));
+    if (pageMode === 'verify') submitRow.append(button('Back to sign in', () => go('login')));
+    if (pageMode === 'login') {
+      submitRow.append(button(credential === 'code' ? 'Use password' : 'Use verification code', () => {
+        const data = Object.fromEntries(new FormData(form));
+        clinic = data.clinic;
+        identity = data.identity;
+        credential = credential === 'code' ? 'password' : 'code';
+        go('login');
+        content.querySelector(credential === 'code' ? '[name=code]' : '[name=password]')?.focus();
+      }, 'quiet credential-switch'));
+    }
     form.append(submitRow);
     form.addEventListener('submit', (event) => {
       event.preventDefault();
-      const page = screen;
+      const page = pageMode;
       const data = Object.fromEntries(new FormData(form));
       if (data.clinic) clinic = data.clinic;
       perform(async () => {
@@ -155,6 +196,7 @@ export function createAccountUI(ui) {
           const result = await api('/auth/register', null, data);
           identity = data.email;
           method = 'email';
+          credential = 'code';
           screen = 'login';
           feedback = result.pending ? 'Registration complete. Hospital approval is required before sign-in.' : 'Account created. You can now sign in.';
           entry();
@@ -172,6 +214,10 @@ export function createAccountUI(ui) {
         }
         identity = data.identity;
         method = data.kind;
+        if (credential === 'code') {
+          await ui.open(await api('/auth/login-code', null, { ...data, trust: data.trust === 'on' }));
+          return;
+        }
         const result = await api('/auth/login', null, data);
         if (result.challenge) {
           challenge = result.challenge;
@@ -196,7 +242,7 @@ export function createAccountUI(ui) {
       edit('Verify phone', 'Link phone', [
         { ...field('text', 'code', 'Verification code', null, null, 6), inputMode: 'numeric', autoComplete: 'one-time-code' },
       ], (values) => mutate('/auth/bind-phone', { phone, code: values.code }, 'Phone linked.'));
-      setNotice(ui.deliveryModes().sms === 'local' ? 'Offline SMS code file' : 'Check your SMS for the verification code.');
+      setNotice(ui.deliveryModes().sms === 'local' ? 'Offline SMS verification code: data/last-sms-code.txt' : 'Check your SMS for the verification code.');
     });
   }
 

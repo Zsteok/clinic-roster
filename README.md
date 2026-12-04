@@ -18,9 +18,9 @@ Choose **Language** at the top of the left sidebar. English, Traditional Chinese
 
 ## Accounts and verification
 
-Open the app and select **Create account**. Patients register with a name, email verification code, and password. Staff follow the same steps, then a hospital operator approves their account. Operator access uses a local key rather than a registered account. On the first launch, the key is generated in `data/local-operator-key.txt`. Keep the key private and use **Hospital operator** on the access screen. The key can also be set as `AUTH_OPERATOR_KEY`.
+Open the app and select **Create account**. Patients register with a name, email verification code, and password. Staff follow the same steps, then a hospital operator approves their account. Operator access uses a local key rather than a registered account. On the first launch, the key is generated in `data/local-operator-key.txt`. Keep the key private. On the server itself, open [the operator workspace](http://localhost:4173/operator) and enter the key. The public sign-in screen does not list the operator workspace. The key can also be set as `AUTH_OPERATOR_KEY`.
 
-After email or phone and password sign-in on an unrecognized device, enter the emailed code. The optional device trust checkbox remembers that browser for 30 days. Sign-in still requires the password. **Account** provides phone binding by SMS code, phone removal, and device trust removal. The demo roles and signed-in accounts have independent hospital data. Use **Explore offline demo** or open `/?demo=1` for the existing sample data.
+The default sign-in uses a one-time code sent to the account email or a verified phone. Use the control beside **Sign in** to switch to password sign-in. Password sign-in on an unrecognized device requires an emailed code. The optional device trust checkbox remembers the browser for 30 days and skips the extra code for later password sign-ins. **Account** provides phone binding by SMS code, phone removal, and device trust removal. The demo roles and signed-in accounts have independent hospital data. Use **Explore offline demo** or open `/?demo=1` for the existing sample data.
 
 ### Verification delivery
 

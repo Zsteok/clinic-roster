@@ -27,6 +27,15 @@ test('verified accounts, staff approval, patient isolation, and optional trusted
     return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie') };
   }
 
+  const base = `http://127.0.0.1:${address.port}`;
+  assert.equal((await fetch(base + '/operator')).status, 200);
+  assert.equal((await fetch(base + '/operator', { headers: { 'X-Forwarded-For': '192.0.2.5' } })).status, 404);
+  const forwarded = await fetch(base + '/api/auth/operator', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '192.0.2.5' },
+    body: JSON.stringify({ clinic: 'north-bay', key: operatorKey }),
+  });
+  assert.equal(forwarded.status, 404);
+
   const clinic = 'north-bay';
   const email = 'portal-patient@example.test';
   const sameName = 'second-patient@example.test';
@@ -66,6 +75,10 @@ test('verified accounts, staff approval, patient isolation, and optional trusted
   assert.equal((await request('/auth/operator', { clinic, key: 'wrong' })).status, 403);
   const operator = (await request('/auth/operator', { clinic, key: operatorKey })).data.token;
   const other = (await request('/auth/operator', { clinic: 'harbour', key: operatorKey })).data.token;
+  const forwardedStaff = await fetch(base + '/api/auth/staff', {
+    headers: { Authorization: 'Bearer ' + operator, 'X-Forwarded-For': '192.0.2.5' },
+  });
+  assert.equal(forwardedStaff.status, 404);
   const inbox = await request('/auth/staff', undefined, operator);
   assert.equal(inbox.data.length, 1);
   assert.equal((await request('/auth/approve', { id: inbox.data[0].id }, other)).status, 404);
@@ -110,6 +123,28 @@ test('verified accounts, staff approval, patient isolation, and optional trusted
   assert.equal((await request('/appointments/' + booked.data.id + '/cancel', {}, otherPatient)).status, 404);
   assert.ok((await request('/dashboard', undefined, demo)).data.appointments.every((item: { id: number }) => item.id !== booked.data.id));
   assert.deepEqual((await request('/portal', undefined, trusted.data.token)).data.documents, []);
+  const missing = { clinic, kind: 'email', identity: 'unregistered@example.test' };
+  assert.deepEqual((await request('/auth/send-login-code', missing)).data, { ok: true });
+  assert.equal(delivered.has('email:' + missing.identity), false);
+  assert.equal((await request('/auth/login-code', { ...missing, code: '123456' })).status, 400);
+
+  const emailLogin = { clinic, kind: 'email', identity: email };
+  assert.deepEqual((await request('/auth/send-login-code', emailLogin)).data, { ok: true });
+  const emailCode = codeFor('email:' + email);
+  assert.equal((await request('/auth/login-code', { ...emailLogin, clinic: 'harbour', code: emailCode })).status, 400);
+  const passwordless = await request('/auth/login-code', { ...emailLogin, code: emailCode, trust: false });
+  assert.equal(passwordless.status, 200);
+  assert.equal(passwordless.data.account.email, email);
+  assert.equal(passwordless.cookie, null);
+  assert.equal((await request('/auth/login-code', { ...emailLogin, code: emailCode })).status, 400);
+
+  const phoneLogin = { clinic, kind: 'phone', identity: phone };
+  assert.equal((await request('/auth/send-login-code', phoneLogin)).status, 200);
+  const fromPhone = await request('/auth/login-code', { ...phoneLogin, code: codeFor('sms:' + phone), trust: true });
+  assert.equal(fromPhone.status, 200);
+  assert.equal(fromPhone.data.account.id, passwordless.data.account.id);
+  assert.match(fromPhone.cookie ?? '', /HttpOnly; SameSite=Strict/);
+
   assert.equal((await request('/auth/logout', {}, trusted.data.token)).status, 200);
   assert.equal((await request('/dashboard', undefined, trusted.data.token)).status, 401);
 });

@@ -135,6 +135,15 @@ export function accounts(db: DatabaseSync, clinicIds: string[], operatorKey: str
       clinic: account.clinic.slice('accounts:'.length) }, trusted };
   }
 
+  function locate(clinic: string, body: Record<string, unknown>) {
+    const kind = choice(body.kind, ['email', 'phone'], 'sign-in method');
+    const identity = kind === 'email' ? emailAddress(body.identity) : phoneNumber(body.identity);
+    const account = (kind === 'email'
+      ? db.prepare('SELECT * FROM user_account WHERE clinic=? AND email=?').get(clinic, identity)
+      : db.prepare('SELECT * FROM user_account WHERE clinic=? AND phone=?').get(clinic, identity)) as Account | undefined;
+    return { kind, identity, account };
+  }
+
   async function access(operation: string, body: Record<string, unknown>, device: string, ip: string): Promise<Envelope> {
     throttle('ip:' + ip, 90, 15 * 60_000);
     if (operation === 'verify-login') {
@@ -179,14 +188,22 @@ export function accounts(db: DatabaseSync, clinicIds: string[], operatorKey: str
       });
       return { data: { ok: true, pending: role === 'staff' } };
     }
+    if (operation === 'send-login-code' || operation === 'login-code') {
+      const { kind, identity, account } = locate(clinic, body);
+      const scope = 'passwordless:' + clinic + ':' + kind + ':' + identity + ':' + account?.id;
+      if (operation === 'send-login-code') {
+        throttle('code-login:' + clinic + ':' + kind + ':' + identity, 1, 45_000);
+        if (account?.active) await issue(scope, kind === 'email' ? 'email' : 'sms', identity);
+        return { data: { ok: true } };
+      }
+      consume(scope, body.code);
+      if (!account?.active) throw new RequestError(400, 'Enter a valid, unexpired verification code.');
+      return sessionFor(account, body.trust === true, device);
+    }
     if (operation === 'login') {
-      const kind = choice(body.kind, ['email', 'phone'], 'sign-in method');
-      const identity = kind === 'email' ? emailAddress(body.identity) : phoneNumber(body.identity);
+      const { identity, account } = locate(clinic, body);
       const password = passwordText(body.password);
       throttle('password:' + clinic + ':' + identity, 10, 15 * 60_000);
-      const account = (kind === 'email'
-        ? db.prepare('SELECT * FROM user_account WHERE clinic=? AND email=?').get(clinic, identity)
-        : db.prepare('SELECT * FROM user_account WHERE clinic=? AND phone=?').get(clinic, identity)) as Account | undefined;
       const salt = account ? Buffer.from(account.salt, 'hex') : dummySalt;
       const supplied = await stretch(password, salt, 64) as Buffer;
       const expected = account ? Buffer.from(account.password, 'hex') : dummyPassword;
@@ -219,7 +236,7 @@ export function accounts(db: DatabaseSync, clinicIds: string[], operatorKey: str
       }
       throw new RequestError(404, 'Operation unavailable.');
     }
-    const account = session.accountId && byId(session.accountId);
+    const account = session.accountId === undefined ? undefined : byId(session.accountId);
     if (!account?.active || account.clinic !== session.clinic) throw new RequestError(401, 'Sign in to continue.');
     if (operation === 'profile') return publicAccount(account);
     if (operation === 'forget-device') {

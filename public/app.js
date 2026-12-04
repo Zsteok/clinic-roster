@@ -40,7 +40,7 @@ function applyLanguage() {
   updateAccessBar();
   if (session) render();
   else if (guestDocument) portalUI.guest(guestDocument);
-  else if (!shareToken && accessMode === 'entry') accountUI.entry();
+  else if (!shareToken && accessMode === 'entry' && deliveryModes.email) accountUI.entry();
   else {
     document.title = 'Clinic Roster · ' + t('Hospital operations');
     find('#view-title').textContent = t(shareToken ? 'Shared document' : 'Operations overview');
@@ -55,6 +55,8 @@ let accessMode = 'entry';
 let accountLogin;
 let deliveryModes = {};
 const shareToken = new URLSearchParams(location.hash.slice(1)).get('share');
+const operatorOnly = location.pathname === '/operator';
+const accountStorageKey = operatorOnly ? 'clinic-roster-operator' : 'clinic-roster-account';
 let guestDocument;
 const careFilters = { handoffState: 'active', assignee: '', department: '', stockLevel: '', supplyQuery: '' };
 let pending = false;
@@ -153,6 +155,7 @@ function busy(value) {
   pending = value;
   clinic.disabled = role.disabled = value;
   find('#access-switch').disabled = value;
+  find('#account-entry').disabled = value;
 }
 
 function setNotice(message, appendRefresh = false) {
@@ -292,28 +295,37 @@ function checkIn(appointment, expectedPatient, patientId) {
 }
 
 function updateAccessBar() {
-  const link = find('#access-switch');
   if (shareToken) return;
+  const link = find('#access-switch');
+  const avatar = find('#account-entry');
   const demo = accessMode === 'demo';
+  const signed = accessMode === 'account';
   find('#clinic-setting').hidden = !demo;
   find('#role-setting').hidden = !demo;
-  link.hidden = false;
-  link.textContent = t(demo ? 'Account sign-in' : accessMode === 'account' ? 'Sign out' : 'Explore offline demo');
+  avatar.hidden = operatorOnly && !signed;
+  const label = t(signed ? 'Account' : 'Account sign-in');
+  avatar.setAttribute('aria-label', label);
+  avatar.title = label;
+  link.hidden = demo || (operatorOnly && !signed);
+  link.textContent = t(signed ? 'Sign out' : 'Explore offline demo');
 }
 
 function accountHeading() {
-  document.title = t('Account access') + ' · Clinic Roster';
+  const title = operatorOnly ? 'Hospital operator' : 'Account access';
+  document.title = t(title) + ' · Clinic Roster';
   find('#hospital-name').textContent = '';
-  find('#view-title').textContent = t('Account access');
-  find('#view-description').textContent = t('Sign in to your hospital account or use the separate offline demo.');
+  find('#view-title').textContent = t(title);
+  find('#view-description').textContent = t(operatorOnly
+    ? 'Use the operator key on this hospital server.'
+    : 'Sign in to your hospital account or use the separate offline demo.');
   find('#navigation').replaceChildren();
   toolbar.replaceChildren();
 }
 
 function rememberAccount(value) {
   try {
-    if (value) sessionStorage.setItem('clinic-roster-account', JSON.stringify(value));
-    else sessionStorage.removeItem('clinic-roster-account');
+    if (value) sessionStorage.setItem(accountStorageKey, JSON.stringify(value));
+    else sessionStorage.removeItem(accountStorageKey);
   } catch {
     // The session remains usable in this page when browser storage is unavailable.
   }
@@ -321,7 +333,9 @@ function rememberAccount(value) {
 
 async function openAccount(data) {
   const current = await load(data.token, data.account.role);
-  if (!current.dashboard.authenticated) throw new Error('Sign in to continue.');
+  if (!current.dashboard.authenticated || (current.dashboard.role === 'admin') !== operatorOnly) {
+    throw new Error('Sign in to continue.');
+  }
   accessMode = 'account';
   accountLogin = data;
   session = current;
@@ -341,12 +355,21 @@ function showAccountEntry() {
   rememberAccount(null);
   updateAccessBar();
   setNotice('');
-  accountUI.entry();
+  accountUI.entry(true);
 }
+
+find('#account-entry').addEventListener('click', () => {
+  if (pending) return;
+  if (accessMode === 'account') switchView('account');
+  else {
+    if (accessMode === 'demo') showAccountEntry();
+    content.querySelector('.account-form input')?.focus();
+  }
+});
 
 find('#access-switch').addEventListener('click', async () => {
   if (pending) return;
-  if (accessMode === 'entry') {
+  if (accessMode === 'entry' && !operatorOnly) {
     accessMode = 'demo';
     view = 'overview';
     updateAccessBar();
@@ -864,6 +887,7 @@ const accountUI = createAccountUI({
   el, t, button, actions, api, content, toolbar, table, edit, field, mutate, quick, setNotice,
   localizedError: (error) => localizedError(locale, error),
   entryHeading: accountHeading,
+  operatorPage: () => operatorOnly,
   hospitals: () => Array.from(clinic.options, (option) => [option.value, option.textContent]),
   deliveryModes: () => deliveryModes,
   open: openAccount,
@@ -1002,14 +1026,14 @@ try {
     const [hospitals, modes] = await Promise.all([api('/clinics'), api('/auth/modes')]);
     clinic.replaceChildren(...hospitals.map(({ id, name }) => new Option(name, id)));
     deliveryModes = modes;
-    if (new URLSearchParams(location.search).get('demo') === '1') {
+    if (!operatorOnly && new URLSearchParams(location.search).get('demo') === '1') {
       accessMode = 'demo';
       updateAccessBar();
       await start();
     } else {
       let saved;
       try {
-        saved = JSON.parse(sessionStorage.getItem('clinic-roster-account'));
+        saved = JSON.parse(sessionStorage.getItem(accountStorageKey));
       } catch {
         // Treat disabled browser storage and invalid saved data as signed out.
       }
