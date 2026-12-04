@@ -10,7 +10,7 @@ const arrivalOptions = ['No assistance requested', 'Interpreter', 'Mobility assi
 type Transaction = <T>(operation: () => T) => T;
 type Audit = (session: Session, action: string, subject: string) => unknown;
 type MoveBooking = (session: Session, id: number, start: string, end: string) => void;
-type CheckAvailability = (clinic: string, staff: string, client: string, start: string, end: string, id: number) => void;
+type CheckAvailability = (clinic: string, staff: string, client: string, start: string, end: string, id: number, patient?: number | null) => void;
 type Row = Record<string, SQLOutputValue>;
 
 export function patientPortal(db: DatabaseSync, clinics: string[], transaction: Transaction, audit: Audit,
@@ -92,8 +92,13 @@ export function patientPortal(db: DatabaseSync, clinics: string[], transaction: 
     audit(session, action, subject);
   }
 
+  function patientFor(session: Session) {
+    if (!session.authenticated) return demoPatient(session.clinic);
+    return find(get('SELECT id,name FROM patient WHERE clinic=? AND id=?', session.clinic, session.patientId ?? null));
+  }
+
   function permitted(session: Session, row: Row) {
-    if (session.role === 'client' && row.patient !== demoPatient(session.clinic).id) {
+    if (session.role === 'client' && row.patient !== patientFor(session).id) {
       throw new RequestError(404, 'Record unavailable.');
     }
     return row;
@@ -105,8 +110,11 @@ export function patientPortal(db: DatabaseSync, clinics: string[], transaction: 
     }
   }
 
-  function booking(clinic: string, id: number, client: SQLOutputValue) {
-    const row = find(get('SELECT * FROM appointment WHERE clinic=? AND id=? AND client=?', clinic, id, client));
+  function booking(session: Session, id: number, patient: SQLOutputValue, name: SQLOutputValue) {
+    const { clinic } = session;
+    const row = find(session.authenticated
+      ? get('SELECT * FROM appointment WHERE clinic=? AND id=? AND patient_id=?', clinic, id, patient)
+      : get('SELECT * FROM appointment WHERE clinic=? AND id=? AND client=?', clinic, id, name));
     if (row.status !== 'booked' || Date.parse(String(row.starts)) <= Date.now() ||
         get('SELECT id FROM encounter WHERE clinic=? AND appointment=?', clinic, id)) {
       throw new RequestError(409, 'Choose a future appointment that has not been checked in.');
@@ -135,7 +143,7 @@ export function patientPortal(db: DatabaseSync, clinics: string[], transaction: 
   function snapshot(session: Session) {
     const { clinic, role } = session;
     const client = role === 'client';
-    const patient = client ? demoPatient(clinic).id : null;
+    const patient = client ? patientFor(session).id : null;
     return {
       requestTypes, documentTypes, arrivalOptions, departments,
       unread: client ? get('SELECT COUNT(*) AS count FROM portal_event WHERE clinic=? AND patient=? AND notification=1 AND read_at IS NULL',
@@ -178,7 +186,7 @@ export function patientPortal(db: DatabaseSync, clinics: string[], transaction: 
     return transaction(() => {
       if (operation === 'request') {
         roleIs(session, 'client');
-        const patient = demoPatient(clinic);
+        const patient = patientFor(session);
         const kind = choice(body.kind, requestTypes, 'request type');
         const department = choice(body.department, departments, 'department');
         const subject = required(body.subject, 'subject', 100);
@@ -187,7 +195,7 @@ export function patientPortal(db: DatabaseSync, clinics: string[], transaction: 
         if ((kind === 'Earlier appointment' || kind === 'Appointment change') && id === null) {
           throw new RequestError(400, 'Select the appointment for this request.');
         }
-        if (id !== null) booking(clinic, id, patient.name);
+        if (id !== null) booking(session, id, patient.id, patient.name);
         if (kind === 'Earlier appointment' && get(`SELECT id FROM portal_case
           WHERE clinic=? AND appointment=? AND kind='Earlier appointment' AND status IN ('submitted','in_review')`, clinic, id)) {
           throw new RequestError(409, 'An earlier appointment request is already open.');
@@ -201,9 +209,9 @@ export function patientPortal(db: DatabaseSync, clinics: string[], transaction: 
       }
       if (operation === 'intake') {
         roleIs(session, 'client');
-        const patient = demoPatient(clinic);
+        const patient = patientFor(session);
         const appointment = positiveId(body.appointment);
-        booking(clinic, appointment, patient.name);
+        booking(session, appointment, patient.id, patient.name);
         const assistance = choice(body.assistance, arrivalOptions, 'visit assistance option');
         const details = body.details === '' ? '' : required(body.details, 'visit preparation notes', 500);
         run(`INSERT INTO portal_intake(clinic,appointment,patient,assistance,details,updated) VALUES(?,?,?,?,?,?)
@@ -215,7 +223,7 @@ export function patientPortal(db: DatabaseSync, clinics: string[], transaction: 
       if (operation === 'read-notifications') {
         roleIs(session, 'client');
         run('UPDATE portal_event SET read_at=? WHERE clinic=? AND patient=? AND notification=1 AND read_at IS NULL',
-          now(), clinic, demoPatient(clinic).id);
+          now(), clinic, patientFor(session).id);
         return { ok: true };
       }
       if (operation === 'document') {
@@ -300,7 +308,7 @@ export function patientPortal(db: DatabaseSync, clinics: string[], transaction: 
         if (row.kind !== 'Earlier appointment' || row.appointment == null) {
           throw new RequestError(409, 'Only earlier appointment requests can receive an offer.');
         }
-        const appointment = booking(clinic, Number(row.appointment), row.name);
+        const appointment = booking(session, Number(row.appointment), row.patient, row.name);
         const start = Date.parse(typeof body.start === 'string' ? body.start : '');
         if (!Number.isFinite(start) || start <= Date.now() || start >= Date.parse(String(appointment.starts))) {
           throw new RequestError(400, 'Choose a future time earlier than the existing appointment.');
@@ -308,7 +316,7 @@ export function patientPortal(db: DatabaseSync, clinics: string[], transaction: 
         const end = start + Date.parse(String(appointment.ends)) - Date.parse(String(appointment.starts));
         const expires = Math.min(start, Date.now() + 24 * 3_600_000);
         ensureAvailable(clinic, String(appointment.staff), String(appointment.client), new Date(start).toISOString(),
-          new Date(end).toISOString(), Number(row.appointment));
+          new Date(end).toISOString(), Number(row.appointment), appointment.patient_id == null ? null : Number(row.patient));
         run(`UPDATE portal_case SET status='in_review',offer_start=?,offer_end=?,offer_until=?,updated=?
           WHERE clinic=? AND id=?`, new Date(start).toISOString(), new Date(end).toISOString(),
           new Date(expires).toISOString(), now(), clinic, id);
@@ -322,7 +330,7 @@ export function patientPortal(db: DatabaseSync, clinics: string[], transaction: 
         }
         const response = choice(body.response, ['accept', 'decline'], 'offer response');
         if (response === 'accept') {
-          booking(clinic, Number(row.appointment), row.name);
+          booking(session, Number(row.appointment), row.patient, row.name);
           moveBooking(session, Number(row.appointment), String(row.offer_start), String(row.offer_end));
         }
         const status = response === 'accept' ? 'resolved' : 'in_review';

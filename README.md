@@ -8,7 +8,7 @@ Clinic Roster is an offline hospital operations demo for two fictional hospital 
 
 On Windows, double-click **Launch Clinic Roster.cmd**. It starts the local server if needed and opens the demo in your default browser.
 
-Run `node server.ts` with Node.js 24 or later, then open [the local demo](http://localhost:4173). On Windows, run `powershell -ExecutionPolicy Bypass -File .\start.ps1` to start with Node.js on the path or the bundled Codex Node runtime. The application has no package dependencies, external assets, or runtime network calls. SQLite data persists in `data/clinic.sqlite` beside the server.
+Run `node server.ts` with Node.js 24 or later, then open [the local demo](http://localhost:4173). On Windows, run `powershell -ExecutionPolicy Bypass -File .\start.ps1` to start with Node.js on the path or the bundled Codex Node runtime. The application has no package dependencies or external assets. The default demo runs offline. SQLite data persists in `data/clinic.sqlite` beside the server.
 
 Docker users can run `docker compose up --build`. The initial image pull requires an internet connection if the base image is absent. Docker stores data in a named volume.
 
@@ -16,9 +16,24 @@ Docker users can run `docker compose up --build`. The initial image pull require
 
 Choose **Language** at the top of the left sidebar. English, Traditional Chinese, Japanese, German, French, and Spanish are available offline. The browser remembers your selection on this device. The interface, workflow labels, and date and number formats follow that selection. Names and staff-entered notes retain their original text.
 
+## Accounts and verification
+
+Open the app and select **Create account**. Patients register with a name, email verification code, and password. Staff follow the same steps, then a hospital operator approves their account. Operator access uses a local key rather than a registered account. On the first launch, the key is generated in `data/local-operator-key.txt`. Keep the key private and use **Hospital operator** on the access screen. The key can also be set as `AUTH_OPERATOR_KEY`.
+
+After email or phone and password sign-in on an unrecognized device, enter the emailed code. The optional device trust checkbox remembers that browser for 30 days. Sign-in still requires the password. **Account** provides phone binding by SMS code, phone removal, and device trust removal. The demo roles and signed-in accounts have independent hospital data. Use **Explore offline demo** or open `/?demo=1` for the existing sample data.
+
+### Verification delivery
+
+- By default, the newest local test email and SMS codes are written to `data/last-email-code.txt` and `data/last-sms-code.txt`. They are never included in API responses. Use fictional contact details for this offline mode.
+- To deliver real emails, configure `RESEND_API_KEY` and a verified sender in `AUTH_EMAIL_FROM`. [Resend Send Email](https://resend.com/docs/api-reference/emails/send-email)
+- To deliver real SMS messages for optional phone binding, configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `AUTH_SMS_FROM`. [Twilio Messages](https://www.twilio.com/docs/messaging/api/message-resource)
+- Set `AUTH_REQUIRE_DELIVERY=1` to disable local verification files. For HTTPS, set `AUTH_SECURE_COOKIES=1`. Keep delivery keys out of source control.
+
+Passwords use salted scrypt hashes. Trusted browsers use revocable, expiring cookies and the server stores only token digests. [Node.js crypto](https://nodejs.org/api/crypto.html#cryptoscryptpassword-salt-keylen-options-callback)
+
 ## Walkthrough
 
-1. Select **Administrator** and open **Patients** to register a fictional patient. Each registration receives a tenant-specific medical record number.
+1. Open **Explore offline demo**, select **Administrator**, and open **Patients** to register a fictional patient. Each registration receives a tenant-specific medical record number.
 2. Use **Patient flow** to check the patient in as a walk-in, or check a booked appointment in from **Appointments**. Move the patient from waiting into care.
 3. Use **Order** to request a laboratory, imaging, or referral work item. Process the request in **Orders**.
 4. Admit the patient to a ready bed. Transfer or discharge them and observe the previous bed move to cleaning. Mark the bed ready in **Beds & wards**.
@@ -78,7 +93,7 @@ flowchart LR
 
 Tenant access comes from the server session. Write transactions cover appointment collisions, encounter transitions, bed assignment and turnaround, shift overlap, handoff transitions, stock balance updates, portal status changes, and earlier appointment acceptance. The audit row is written in the same transaction as its change. Existing data stays in its original tables when new operational tables are created. Each hospital starts with 12 fictional supply items and examples of care notes, handoffs, and stock movements. New notes, handoff work and inventory activity are saved locally. The reminder worker processes a persistent outbox.
 
-The hospitals and patients are fictional, role selection is a demo sign-in, and payments and email are simulated. Orders track work status and contain no clinical results. The care records show an operational notes timeline. Clinical results, medication prescribing, payer claims, and interoperability are outside the demo scope.
+The hospitals and patients are fictional, the sample workspace uses demo role selection, and payments and email are simulated. Orders track work status and contain no clinical results. The care records show an operational notes timeline. Clinical results, medication prescribing, payer claims, and interoperability are outside the demo scope.
 
 ## Tests and CI
 

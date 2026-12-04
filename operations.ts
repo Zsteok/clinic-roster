@@ -12,6 +12,9 @@ export type Session = {
   clinic: string;
   role: 'admin' | 'staff' | 'client';
   expires: number;
+  authenticated?: boolean;
+  accountId?: number;
+  patientId?: number;
 };
 
 export const departments = ['Emergency', 'General Medicine', 'Cardiology', 'Surgery', 'Outpatients'] as const;
@@ -44,7 +47,7 @@ export function positiveId(value: unknown) {
 type Row = Record<string, string | number | null>;
 type Transaction = <T>(operation: () => T) => T;
 
-export function hospitalOperations(db: DatabaseSync, clinics: Record<string, { staff: string[] }>, transaction: Transaction) {
+export function hospitalOperations(db: DatabaseSync, clinics: Record<string, { staff: string[] }>, transaction: Transaction, demoIds = Object.keys(clinics)) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS hospital_setup (clinic TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS patient (
@@ -110,10 +113,12 @@ export function hospitalOperations(db: DatabaseSync, clinics: Record<string, { s
   transaction(() => {
     for (const [clinic, configuration] of Object.entries(clinics)) {
       if (!run('INSERT OR IGNORE INTO hospital_setup VALUES(?)', clinic).changes) continue;
-      const patients = patientNames.map((name) => register(clinic, name));
+      const demo = demoIds.includes(clinic);
       const beds = wards.flatMap((ward, index) => [1, 2, 3, 4].map((slot) =>
         Number(run('INSERT INTO bed(clinic,ward,label,state) VALUES(?,?,?,?)',
-          clinic, ward, `${['A', 'C', 'S'][index]}-${100 + slot}`, slot === 4 && index === 2 ? 'cleaning' : 'ready').lastInsertRowid)));
+          clinic, ward, `${['A', 'C', 'S'][index]}-${100 + slot}`, demo && slot === 4 && index === 2 ? 'cleaning' : 'ready').lastInsertRowid)));
+      if (!demo) continue;
+      const patients = patientNames.map((name) => register(clinic, name));
       const first = createEncounter(clinic, patients[3], 'Emergency', 'Priority');
       const second = createEncounter(clinic, patients[4], 'Cardiology', 'Urgent');
       const third = createEncounter(clinic, patients[5], 'General Medicine', 'Routine');
@@ -184,9 +189,9 @@ export function hospitalOperations(db: DatabaseSync, clinics: Record<string, { s
         const priority = choice(input.priority, priorities, 'priority');
         const appointment = input.appointment == null ? null : positiveId(input.appointment);
         if (appointment !== null) {
-          const booking = record(get('SELECT client,status FROM appointment WHERE id=? AND clinic=?', appointment, clinic));
+          const booking = record(get('SELECT client,status,patient_id FROM appointment WHERE id=? AND clinic=?', appointment, clinic));
           const person = record(get('SELECT name FROM patient WHERE id=? AND clinic=?', patient, clinic));
-          if (booking.status !== 'booked' || booking.client !== person.name ||
+          if (booking.status !== 'booked' || (booking.patient_id == null ? booking.client !== person.name : booking.patient_id !== patient) ||
               get('SELECT id FROM encounter WHERE appointment=? AND clinic=?', appointment, clinic)) {
             throw new RequestError(409, 'This appointment cannot be checked in for the selected patient.');
           }
@@ -292,5 +297,5 @@ export function hospitalOperations(db: DatabaseSync, clinics: Record<string, { s
     return Boolean(get('SELECT id FROM encounter WHERE clinic=? AND appointment=?', clinic, id));
   }
 
-  return { snapshot, command, appointmentCheckedIn, log };
+  return { snapshot, command, appointmentCheckedIn, log, register };
 }

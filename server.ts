@@ -1,23 +1,26 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
-import { hospitalOperations, RequestError } from './operations.ts';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { hospitalOperations, positiveId, RequestError } from './operations.ts';
 import type { Session } from './operations.ts';
 import { careServices } from './care-services.ts';
 import { patientPortal } from './patient-portal.ts';
 import { hospitalContacts } from './hospital-contacts.ts';
+import { accountClinic, accounts, trustLifetime } from './accounts.ts';
+import { accountDelivery } from './account-delivery.ts';
+import type { Delivery } from './account-delivery.ts';
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const roles = ['admin', 'staff', 'client'] as const;
 
 
-type Appointment = { id: number; starts: string; ends: string; staff: string; client: string; status: string; payment: string };
+type Appointment = { id: number; starts: string; ends: string; staff: string; client: string; status: string; payment: string; patient_id: number | null };
 
-const clinics: Record<string, { name: string; staff: string[] }> = {
+const demoClinics: Record<string, { name: string; staff: string[] }> = {
   'north-bay': { name: 'North Bay General Hospital', staff: ['Avery Morgan', 'Jordan Park', 'Cameron Lewis', 'Devon Mills', 'Blair Rivera', 'Morgan Bell'] },
   'harbour': { name: 'Harbour Teaching Hospital', staff: ['Sam Wilson', 'Taylor Singh', 'Erin Cook', 'Reese Foster', 'Charlie Young', 'Ellis Gray'] },
 };
@@ -25,6 +28,7 @@ const clinics: Record<string, { name: string; staff: string[] }> = {
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/account-ui.js', ['account-ui.js', 'text/javascript; charset=utf-8']],
   ['/portal-ui.js', ['portal-ui.js', 'text/javascript; charset=utf-8']],
   ['/contact-ui.js', ['contact-ui.js', 'text/javascript; charset=utf-8']],
   ['/i18n.js', ['i18n.js', 'text/javascript; charset=utf-8']],
@@ -64,8 +68,22 @@ function json(response: ServerResponse, status: number, value: unknown) {
   response.end(JSON.stringify(value));
 }
 
-export function createClinicServer(databasePath = resolve(directory, 'data', 'clinic.sqlite')) {
-  if (databasePath !== ':memory:') mkdirSync(dirname(databasePath), { recursive: true });
+type AccountSettings = { operatorKey?: string; deliver?: Delivery };
+
+function localOperatorKey(dataDir: string) {
+  const path = resolve(dataDir, 'local-operator-key.txt');
+  try {
+    writeFileSync(path, randomBytes(24).toString('base64url') + '\n', { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
+  return readFileSync(path, 'utf8').trim();
+}
+
+export function createClinicServer(databasePath = resolve(directory, 'data', 'clinic.sqlite'), settings: AccountSettings = {}) {
+  const memory = databasePath === ':memory:';
+  const dataDir = dirname(databasePath);
+  if (!memory) mkdirSync(dataDir, { recursive: true });
   const db = new DatabaseSync(databasePath);
   db.exec(`
     PRAGMA foreign_keys = ON;
@@ -84,7 +102,23 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
     );
     CREATE TABLE IF NOT EXISTS demo_setup (id INTEGER PRIMARY KEY CHECK(id = 1));
   `);
-  const insert = db.prepare('INSERT INTO appointment (clinic,staff,client,starts,ends) VALUES (?,?,?,?,?)');
+  if (!db.prepare('PRAGMA table_info(appointment)').all().some((column) => column.name === 'patient_id')) {
+    db.exec('ALTER TABLE appointment ADD COLUMN patient_id INTEGER');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS appointment_patient ON appointment(clinic,patient_id,starts)');
+  const insert = db.prepare('INSERT INTO appointment (clinic,staff,client,starts,ends,patient_id) VALUES (?,?,?,?,?,?)');
+  const clinicIds = Object.keys(demoClinics);
+  const clinics = { ...demoClinics };
+  for (const slug of clinicIds) {
+    const id = accountClinic(slug);
+    clinics[id] = {
+      name: demoClinics[slug].name,
+      get staff() {
+        return db.prepare("SELECT id,name FROM user_account WHERE clinic=? AND role='staff' AND active=1 ORDER BY name,id")
+          .all(id).map((row) => String(row.name) + ' · ' + String(row.id).padStart(4, '0'));
+      },
+    };
+  }
   const enqueue = db.prepare('INSERT INTO reminder (appointment,due) VALUES (?,?)');
   function transaction<T>(operation: () => T): T {
     db.exec('BEGIN IMMEDIATE');
@@ -99,12 +133,12 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
   }
   transaction(() => {
     if (!db.prepare('INSERT OR IGNORE INTO demo_setup VALUES (1)').run().changes) return;
-    for (const [clinic, details] of Object.entries(clinics)) {
+    for (const [clinic, details] of Object.entries(demoClinics)) {
       for (const [index, client] of ['Demo Client', 'Riley Chen', 'Casey Reed'].entries()) {
         const start = new Date(Date.now() + (index + 1) * 86_400_000);
         start.setMinutes(0, 0, 0);
         const end = new Date(start.getTime() + 1_800_000);
-        const { lastInsertRowid } = insert.run(clinic, details.staff[index % 2], client, start.toISOString(), end.toISOString());
+        const { lastInsertRowid } = insert.run(clinic, details.staff[index % 2], client, start.toISOString(), end.toISOString(), null);
         enqueue.run(lastInsertRowid, new Date(start.getTime() - 86_400_000).toISOString());
         if (index === 1) db.prepare("UPDATE appointment SET payment='paid' WHERE id=?").run(lastInsertRowid);
         if (index === 2) {
@@ -115,34 +149,49 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
     }
   });
 
-  const operations = hospitalOperations(db, clinics, transaction);
-  const care = careServices(db, clinics, transaction, operations.log);
+  const operations = hospitalOperations(db, clinics, transaction, clinicIds);
+  const care = careServices(db, clinics, transaction, operations.log, clinicIds);
 
-  function ensureAvailable(clinic: string, staff: string, client: string, start: string, end: string, id: number | null = null) {
+  function ensureAvailable(clinic: string, staff: string, client: string, start: string, end: string, id: number | null = null,
+                           patient: number | null = null) {
     const overlap = db.prepare(`SELECT id FROM appointment WHERE clinic=? AND status='booked'
-      AND id IS NOT ? AND (staff=? OR client=?) AND starts<? AND ends>?`).get(clinic, id, staff, client, end, start);
+      AND id IS NOT ? AND (staff=? OR (? IS NULL AND client=?) OR patient_id=?) AND starts<? AND ends>?`)
+      .get(clinic, id, staff, patient, client, patient, end, start);
     if (overlap) throw new RequestError(409, 'This time overlaps an existing appointment for the staff member or client.');
   }
 
   function moveBooking(session: Session, id: number, start: string, end: string) {
-    const appointment = db.prepare('SELECT staff,client FROM appointment WHERE clinic=? AND id=?')
-      .get(session.clinic, id) as Pick<Appointment, 'staff' | 'client'> | undefined;
+    const appointment = db.prepare('SELECT staff,client,patient_id FROM appointment WHERE clinic=? AND id=?')
+      .get(session.clinic, id) as Pick<Appointment, 'staff' | 'client' | 'patient_id'> | undefined;
     if (!appointment) throw new RequestError(404, 'Appointment unavailable.');
-    ensureAvailable(session.clinic, appointment.staff, appointment.client, start, end, id);
+    ensureAvailable(session.clinic, appointment.staff, appointment.client, start, end, id, appointment.patient_id);
     db.prepare('UPDATE appointment SET starts=?,ends=? WHERE clinic=? AND id=?').run(start, end, session.clinic, id);
     db.prepare(`INSERT INTO reminder(appointment,due) VALUES(?,?)
       ON CONFLICT(appointment) DO UPDATE SET due=excluded.due,state='queued'`)
       .run(id, new Date(Date.parse(start) - 86_400_000).toISOString());
   }
 
-  const portal = patientPortal(db, Object.keys(clinics), transaction, operations.log, moveBooking, ensureAvailable);
+  const portal = patientPortal(db, clinicIds, transaction, operations.log, moveBooking, ensureAvailable);
   const contacts = hospitalContacts(db, transaction, operations.log);
   const sessions = new Map<string, Session>();
+  function openSession(session: Omit<Session, 'expires'>) {
+    const token = randomUUID();
+    sessions.set(token, { ...session, expires: Date.now() + 8 * 3_600_000 });
+    return token;
+  }
+  const { deliver: deliverCode, deliveryModes } = accountDelivery(dataDir);
+  const operatorKey = settings.operatorKey ?? process.env.AUTH_OPERATOR_KEY ??
+    (memory ? randomBytes(24).toString('base64url') : localOperatorKey(dataDir));
+  if (operatorKey.trim().length < 24) throw new Error('The local operator key must contain at least 24 characters.');
+  const users = accounts(db, clinicIds, operatorKey.trim(), settings.deliver ?? (memory ? async () => {
+    throw new RequestError(503, 'Verification delivery is unavailable.');
+  } : deliverCode), { transaction, registerPatient: operations.register, openSession });
   const deliver = db.prepare("UPDATE reminder SET state='sent' WHERE state='queued' AND due<=?");
   const worker = setInterval(() => {
     try {
       deliver.run(new Date().toISOString());
       for (const [token, session] of sessions) if (session.expires <= Date.now()) sessions.delete(token);
+      users.expire();
     } catch (error) {
       console.error('Reminder worker:', error);
     }
@@ -162,16 +211,15 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
         return;
       }
       if (request.method === 'GET' && path === '/api/clinics') {
-        json(response, 200, Object.entries(clinics).map(([id, { name }]) => ({ id, name })));
+        json(response, 200, Object.entries(demoClinics).map(([id, { name }]) => ({ id, name })));
         return;
       }
       if (request.method === 'POST' && path === '/api/session') {
         const { clinic, role } = await readBody(request);
-        if (typeof clinic !== 'string' || !Object.hasOwn(clinics, clinic) || !roles.includes(role)) {
+        if (typeof clinic !== 'string' || !Object.hasOwn(demoClinics, clinic) || !roles.includes(role)) {
           throw new RequestError(400, 'Choose a clinic and demo role.');
         }
-        const token = randomUUID();
-        sessions.set(token, { clinic, role, expires: Date.now() + 8 * 3_600_000 });
+        const token = openSession({ clinic, role });
         json(response, 200, { token });
         return;
       }
@@ -180,10 +228,42 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
         json(response, 200, portal.sharedDocument(token));
         return;
       }
+      if (path === '/api/auth/modes' && request.method === 'GET') {
+        json(response, 200, deliveryModes);
+        return;
+      }
+      const device = request.headers.cookie?.split(';').map((value) => value.trim())
+        .find((value) => value.startsWith('clinic_device='))?.slice('clinic_device='.length) ?? '';
+      const entry = /^\/api\/auth\/(send-registration|register|login|verify-login|operator)$/.exec(path);
+      if (entry && request.method === 'POST') {
+        const result = await users.access(entry[1], await readBody(request), device, request.socket.remoteAddress ?? 'unknown');
+        if (result.trusted) {
+          const secure = process.env.AUTH_SECURE_COOKIES === '1' ? '; Secure' : '';
+          response.setHeader('Set-Cookie', 'clinic_device=' + result.trusted +
+            '; Path=/api/auth; HttpOnly; SameSite=Strict; Max-Age=' + trustLifetime + secure);
+        }
+        json(response, 200, result.data);
+        return;
+      }
       if (!path.startsWith('/api/')) throw new RequestError(404, 'Page unavailable.');
-      const session = sessions.get(request.headers.authorization?.replace(/^Bearer /, '') ?? '');
+      const bearer = request.headers.authorization?.replace(/^Bearer /, '') ?? '';
+      const session = sessions.get(bearer);
       if (!session || session.expires <= Date.now()) throw new RequestError(401, 'Select a demo role to continue.');
       const { clinic, role } = session;
+      const accountAction = /^\/api\/auth\/(profile|staff|approve|send-phone|bind-phone|unlink-phone|forget-device|logout)$/.exec(path);
+      if (accountAction) {
+        const operation = accountAction[1];
+        const readOnly = operation === 'profile' || operation === 'staff';
+        if (request.method === (readOnly ? 'GET' : 'POST')) {
+          if (operation === 'logout') {
+            sessions.delete(bearer);
+            json(response, 200, { ok: true });
+            return;
+          }
+          json(response, 200, await users.profile(session, operation, readOnly ? {} : await readBody(request), device));
+          return;
+        }
+      }
       if (path === '/api/contacts' && request.method === 'GET') {
         json(response, 200, contacts.snapshot(session));
         return;
@@ -231,7 +311,9 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
       }
       if (path === '/api/dashboard' && request.method === 'GET') {
         const appointments = role === 'client'
-          ? db.prepare('SELECT * FROM appointment WHERE clinic=? AND client=? ORDER BY starts').all(clinic, 'Demo Client')
+          ? (session.authenticated
+            ? db.prepare('SELECT * FROM appointment WHERE clinic=? AND patient_id=? ORDER BY starts').all(clinic, session.patientId ?? null)
+            : db.prepare('SELECT * FROM appointment WHERE clinic=? AND client=? ORDER BY starts').all(clinic, 'Demo Client'))
           : db.prepare('SELECT * FROM appointment WHERE clinic=? ORDER BY starts').all(clinic);
         const reminders = role === 'admin'
           ? db.prepare('SELECT r.*, a.client FROM reminder r JOIN appointment a ON a.id=r.appointment WHERE a.clinic=? ORDER BY r.due').all(clinic)
@@ -239,18 +321,21 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
         const bookingRows = appointments.map((appointment) => ({
           ...appointment, checked_in: operations.appointmentCheckedIn(clinic, String(appointment.id)),
         }));
-        json(response, 200, { ...clinics[clinic], role, appointments: bookingRows, reminders });
+        json(response, 200, { ...clinics[clinic], role, authenticated: Boolean(session.authenticated), appointments: bookingRows, reminders });
         return;
       }
       if (path === '/api/appointments' && request.method === 'POST') {
-        const { starts, minutes, staff, client } = await readBody(request);
+        const { starts, minutes, staff, client, patient } = await readBody(request);
         if (!clinics[clinic].staff.includes(staff)) throw new RequestError(400, 'Choose a staff member from this clinic.');
-        const name = role === 'client' ? 'Demo Client' : typeof client === 'string' ? client.trim() : '';
+        const patientId = session.authenticated ? (role === 'client' ? session.patientId ?? null : positiveId(patient)) : null;
+        const person = patientId === null ? null : db.prepare('SELECT name FROM patient WHERE clinic=? AND id=?').get(clinic, patientId);
+        if (session.authenticated && !person) throw new RequestError(404, 'Record unavailable.');
+        const name = person ? String(person.name) : role === 'client' ? 'Demo Client' : typeof client === 'string' ? client.trim() : '';
         if (!name || name.length > 80) throw new RequestError(400, 'Enter a client name up to 80 characters.');
         const [start, end] = bookingWindow(starts, minutes);
         const id = transaction(() => {
-          ensureAvailable(clinic, staff, name, start, end);
-          const result = insert.run(clinic, staff, name, start, end);
+          ensureAvailable(clinic, staff, name, start, end, null, patientId);
+          const result = insert.run(clinic, staff, name, start, end, patientId);
           enqueue.run(result.lastInsertRowid, new Date(Date.parse(start) - 86_400_000).toISOString());
           operations.log(session, 'Booked appointment', 'Appointment #' + result.lastInsertRowid);
           return Number(result.lastInsertRowid);
@@ -264,7 +349,7 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
         const [, id, operation] = action;
         transaction(() => {
           const appointment = db.prepare('SELECT * FROM appointment WHERE id=? AND clinic=?').get(id, clinic) as Appointment | undefined;
-          if (!appointment || (role === 'client' && appointment.client !== 'Demo Client')) {
+          if (!appointment || (role === 'client' && (session.authenticated ? appointment.patient_id !== session.patientId : appointment.client !== 'Demo Client'))) {
             throw new RequestError(404, 'Appointment unavailable.');
           }
           if (operation === 'cancel' && operations.appointmentCheckedIn(clinic, id)) {

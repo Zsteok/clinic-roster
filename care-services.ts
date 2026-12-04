@@ -39,7 +39,8 @@ function dueDate(value: unknown) {
   return new Date(time).toISOString();
 }
 
-export function careServices(db: DatabaseSync, clinics: Record<string, Clinic>, transaction: Transaction, audit: Audit) {
+export function careServices(db: DatabaseSync, clinics: Record<string, Clinic>, transaction: Transaction, audit: Audit,
+                             demoIds = Object.keys(clinics)) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS care_setup (clinic TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS care_note (
@@ -99,7 +100,8 @@ export function careServices(db: DatabaseSync, clinics: Record<string, Clinic>, 
   }
 
   transaction(() => {
-    for (const [clinic, configuration] of Object.entries(clinics)) {
+    for (const clinic of demoIds) {
+      const configuration = clinics[clinic];
       if (!run('INSERT OR IGNORE INTO care_setup VALUES(?)', clinic).changes) continue;
       for (const [sku, name, category, department, unit, opening, minimum] of demoItems) {
         const item = run(`INSERT INTO supply_item(clinic,sku,name,category,department,unit,reorder_at,demo)

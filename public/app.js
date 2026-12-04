@@ -1,6 +1,7 @@
 import { languages, translate, localizedError, auditSubject } from './i18n.js';
 import { createPortalViews } from './portal-ui.js';
 import { createContactView } from './contact-ui.js';
+import { createAccountUI } from './account-ui.js';
 
 const find = (selector) => document.querySelector(selector);
 const content = find('#content');
@@ -36,8 +37,10 @@ function applyLanguage() {
   }
   languagePicker.value = locale;
   find('#notice').textContent = notice();
+  updateAccessBar();
   if (session) render();
   else if (guestDocument) portalUI.guest(guestDocument);
+  else if (!shareToken && accessMode === 'entry') accountUI.entry();
   else {
     document.title = 'Clinic Roster · ' + t('Hospital operations');
     find('#view-title').textContent = t(shareToken ? 'Shared document' : 'Operations overview');
@@ -48,6 +51,9 @@ const activeStates = ['waiting', 'in_care', 'admitted'];
 let session = null;
 let view = 'overview';
 let selectedPatient;
+let accessMode = 'entry';
+let accountLogin;
+let deliveryModes = {};
 const shareToken = new URLSearchParams(location.hash.slice(1)).get('share');
 let guestDocument;
 const careFilters = { handoffState: 'active', assignee: '', department: '', stockLevel: '', supplyQuery: '' };
@@ -146,6 +152,7 @@ async function api(path, token, body) {
 function busy(value) {
   pending = value;
   clinic.disabled = role.disabled = value;
+  find('#access-switch').disabled = value;
 }
 
 function setNotice(message, appendRefresh = false) {
@@ -168,7 +175,7 @@ async function load(token, mode) {
 }
 
 async function start() {
-  if (pending) return;
+  if (pending || accessMode !== 'demo') return;
   busy(true);
   setNotice('');
   content.setAttribute('aria-busy', 'true');
@@ -268,9 +275,10 @@ function register() {
     (values) => mutate('/operations/register', values, 'Patient registered.'));
 }
 
-function checkIn(appointment, expectedPatient) {
+function checkIn(appointment, expectedPatient, patientId) {
   const { patients, departments, priorities } = session.operations;
-  const matches = expectedPatient ? patients.filter((patient) => patient.name === expectedPatient) : patients;
+  const matches = patientId ? patients.filter((patient) => patient.id === patientId) :
+    expectedPatient ? patients.filter((patient) => patient.name === expectedPatient) : patients;
   if (!matches.length) {
     edit('Register and check in', 'Register patient', [field('text', 'name', 'Full name', null, expectedPatient, 80)],
       (values) => mutate('/operations/register', values, 'Patient registered. Select Check in again to connect the appointment.'));
@@ -283,17 +291,97 @@ function checkIn(appointment, expectedPatient) {
   ], (values) => mutate('/operations/arrive', { ...values, patient: Number(values.patient), appointment }, 'Patient checked in.'));
 }
 
+function updateAccessBar() {
+  const link = find('#access-switch');
+  if (shareToken) return;
+  const demo = accessMode === 'demo';
+  find('#clinic-setting').hidden = !demo;
+  find('#role-setting').hidden = !demo;
+  link.hidden = false;
+  link.textContent = t(demo ? 'Account sign-in' : accessMode === 'account' ? 'Sign out' : 'Explore offline demo');
+}
+
+function accountHeading() {
+  document.title = t('Account access') + ' · Clinic Roster';
+  find('#hospital-name').textContent = '';
+  find('#view-title').textContent = t('Account access');
+  find('#view-description').textContent = t('Sign in to your hospital account or use the separate offline demo.');
+  find('#navigation').replaceChildren();
+  toolbar.replaceChildren();
+}
+
+function rememberAccount(value) {
+  try {
+    if (value) sessionStorage.setItem('clinic-roster-account', JSON.stringify(value));
+    else sessionStorage.removeItem('clinic-roster-account');
+  } catch {
+    // The session remains usable in this page when browser storage is unavailable.
+  }
+}
+
+async function openAccount(data) {
+  const current = await load(data.token, data.account.role);
+  if (!current.dashboard.authenticated) throw new Error('Sign in to continue.');
+  accessMode = 'account';
+  accountLogin = data;
+  session = current;
+  view = current.dashboard.role === 'client' ? 'portal' : data.account.role === 'admin' ? 'account' : 'overview';
+  selectedPatient = undefined;
+  rememberAccount({ token: data.token, clinic: data.clinic, account: { role: data.account.role } });
+  setNotice('');
+  content.setAttribute('aria-busy', 'false');
+  updateAccessBar();
+  render();
+}
+
+function showAccountEntry() {
+  session = null;
+  accountLogin = undefined;
+  accessMode = 'entry';
+  rememberAccount(null);
+  updateAccessBar();
+  setNotice('');
+  accountUI.entry();
+}
+
+find('#access-switch').addEventListener('click', async () => {
+  if (pending) return;
+  if (accessMode === 'entry') {
+    accessMode = 'demo';
+    view = 'overview';
+    updateAccessBar();
+    await start();
+  } else if (accessMode === 'account') {
+    busy(true);
+    try {
+      await api('/auth/logout', accountLogin.token, {});
+    } catch {
+      // An expired session can still be cleared in this browser.
+    } finally {
+      busy(false);
+    }
+    showAccountEntry();
+  } else {
+    showAccountEntry();
+  }
+});
+
 function schedule() {
   const start = new Date();
   start.setDate(start.getDate() + 1);
   start.setHours(9, 0, 0, 0);
   const { dashboard } = session;
-  const fields = dashboard.role === 'client' ? [] : [field('text', 'client', 'Client name', null, null, 80)];
+  let fields = [];
+  if (dashboard.role !== 'client') {
+    fields = dashboard.authenticated
+      ? [select('patient', 'Patient', session.operations.patients.map((item) => [item.id, item.name + ' · ' + item.reference]))]
+      : [field('text', 'client', 'Client name', null, null, 80)];
+  }
   fields.push(select('staff', 'Staff member', dashboard.staff),
     field('datetime-local', 'starts', 'Start time', null, localInput(start)),
     select('minutes', 'Duration', [15, 30, 45, 60].map((n) => [n, t('{count} minutes', { count: number.format(n) })]), 30));
   edit('New appointment', 'Book appointment', fields,
-    (values) => mutate('/appointments', { ...values, starts: new Date(values.starts).toISOString(), minutes: Number(values.minutes) },
+    (values) => mutate('/appointments', { ...values, patient: values.patient ? Number(values.patient) : undefined, starts: new Date(values.starts).toISOString(), minutes: Number(values.minutes) },
       'Appointment booked.'));
 }
 
@@ -419,7 +507,7 @@ function appointments() {
       const appointment = '/appointments/' + item.id + '/';
       return [item.client, item.staff, textDate(item.starts), tag(item.checked_in ? 'checked_in' : item.status), tag(item.payment),
         actions(
-          operations && booked && !item.checked_in && button('Check in', () => checkIn(item.id, item.client)),
+          operations && booked && !item.checked_in && button('Check in', () => checkIn(item.id, item.client, item.patient_id)),
           booked && button('Add to calendar', () => portalUI.downloadCalendar(item)),
           booked && item.payment === 'unpaid' && quick('Demo pay', appointment + 'pay', {}, 'Demo payment recorded.'),
           dashboard.role === 'admin' && item.payment === 'paid' && quick('Refund', appointment + 'refund', {}, 'Demo refund recorded.'),
@@ -757,7 +845,7 @@ const portalUI = createPortalViews({
   el, t, button, quick, actions, table, metrics, tag, field, select, edit, content, toolbar,
   api, mutate, setNotice, human, localInput, textDate, auditSubject,
   session: () => session,
-  scope: () => clinic.value + ':' + session.dashboard.role,
+  scope: () => (accountLogin?.clinic ?? clinic.value) + ':' + session.dashboard.role,
 });
 
 const contactUI = createContactView({
@@ -770,6 +858,17 @@ const contactUI = createContactView({
     portalUI.selectSupport();
     switchView('requests');
   },
+});
+
+const accountUI = createAccountUI({
+  el, t, button, actions, api, content, toolbar, table, edit, field, mutate, quick, setNotice,
+  localizedError: (error) => localizedError(locale, error),
+  entryHeading: accountHeading,
+  hospitals: () => Array.from(clinic.options, (option) => [option.value, option.textContent]),
+  deliveryModes: () => deliveryModes,
+  open: openAccount,
+  session: () => session,
+  closeDialog: () => dialog.close(),
 });
 
 const views = {
@@ -788,13 +887,17 @@ const views = {
   roster: ['Staff roster', 'Staff roster', 'Review department coverage and manage staff shifts.', roster],
   supplies: ['Supplies', 'Department supplies', 'Track stock levels, receipts and issues by department.', supplies],
   activity: ['Audit & reminders', 'Audit & reminders', 'Review recorded changes and simulated reminder delivery.', activity],
+  account: ['Account', 'Account', 'Manage sign-in options and hospital staff access.', accountUI.settings],
   contact: ['Contact', 'Contact the hospital', 'Find online support, department duty phones and the hospital emergency line.', contactUI.show],
 };
 
 function visibleViews() {
   const mode = session.dashboard.role;
-  if (mode === 'client') return ['portal', 'appointments', 'preparation', 'requests', 'documents', 'contact'];
-  return Object.keys(views).filter((name) => name !== 'portal' && (name !== 'activity' || mode === 'admin'));
+  const signed = session.dashboard.authenticated;
+  if (mode === 'client') {
+    return ['portal', 'appointments', 'preparation', 'requests', 'documents', ...(signed ? ['account'] : []), 'contact'];
+  }
+  return Object.keys(views).filter((name) => name !== 'portal' && (name !== 'activity' || mode === 'admin') && (name !== 'account' || signed));
 }
 
 function switchView(name) {
@@ -806,6 +909,7 @@ function switchView(name) {
 }
 
 function render() {
+  find('#hospital-name').textContent = '';
   const [label, title, description, body] = views[view];
   document.title = t(label) + ' · Clinic Roster';
   find('#hospital-name').textContent = session.dashboard.name;
@@ -895,8 +999,31 @@ try {
     portalUI.guest(guestDocument);
     content.setAttribute('aria-busy', 'false');
   } else {
-    clinic.replaceChildren(...(await api('/clinics')).map(({ id, name }) => new Option(name, id)));
-    await start();
+    const [hospitals, modes] = await Promise.all([api('/clinics'), api('/auth/modes')]);
+    clinic.replaceChildren(...hospitals.map(({ id, name }) => new Option(name, id)));
+    deliveryModes = modes;
+    if (new URLSearchParams(location.search).get('demo') === '1') {
+      accessMode = 'demo';
+      updateAccessBar();
+      await start();
+    } else {
+      let saved;
+      try {
+        saved = JSON.parse(sessionStorage.getItem('clinic-roster-account'));
+      } catch {
+        // Treat disabled browser storage and invalid saved data as signed out.
+      }
+      if (saved?.token && saved?.account) {
+        try {
+          await openAccount(saved);
+        } catch {
+          showAccountEntry();
+        }
+      } else {
+        showAccountEntry();
+      }
+      content.setAttribute('aria-busy', 'false');
+    }
   }
 } catch (error) {
   content.setAttribute('aria-busy', 'false');
