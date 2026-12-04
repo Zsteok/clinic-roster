@@ -20,11 +20,12 @@ test('verified accounts, staff approval, patient isolation, and optional trusted
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
 
-  async function request(path: string, data?: object, token?: string, cookie?: string) {
+  async function request(path: string, data?: object, token?: string, cookie?: string, forwarded = false) {
     const headers: Record<string, string> = {};
     if (data !== undefined) headers['Content-Type'] = 'application/json';
     if (token) headers.Authorization = 'Bearer ' + token;
     if (cookie) headers.Cookie = cookie;
+    if (forwarded) headers['X-Forwarded-For'] = '192.0.2.5';
     const response = await fetch(`http://127.0.0.1:${address.port}/api${path}`, {
       method: data === undefined ? 'GET' : 'POST', headers, body: data === undefined ? undefined : JSON.stringify(data),
     });
@@ -128,7 +129,7 @@ test('verified accounts, staff approval, patient isolation, and optional trusted
   assert.ok((await request('/dashboard', undefined, demo)).data.appointments.every((item: { id: number }) => item.id !== booked.data.id));
   assert.deepEqual((await request('/portal', undefined, trusted.data.token)).data.documents, []);
   const missing = { clinic, kind: 'email', identity: 'unregistered@example.test' };
-  assert.deepEqual((await request('/auth/send-login-code', missing)).data, { ok: true });
+  assert.deepEqual((await request('/auth/send-login-code', missing, undefined, undefined, true)).data, { ok: true });
   assert.equal(delivered.has('email:' + missing.identity), false);
   assert.equal((await request('/auth/login-code', { ...missing, code: '123456' })).status, 400);
 
@@ -179,18 +180,23 @@ test('offline email verification fills locally without creating a code file', as
   const clinic = 'north-bay';
   const email = 'offline-autofill@example.test';
   const password = 'Fictional offline test password';
-  const sent = await post('/send-registration', { clinic, email });
+  const identity = { clinic, kind: 'email', identity: email };
+  const sent = await post('/send-login-code', identity);
   assert.equal(sent.status, 200);
+  assert.equal(sent.data.registrationRequired, true);
   assert.match(sent.data.autofillCode, /^\d{6}$/);
+  assert.equal((await post('/login-code', { ...identity, code: sent.data.autofillCode })).status, 400);
   assert.equal((await post('/register', {
     clinic, email, password, role: 'client', name: 'Offline example', code: sent.data.autofillCode,
   })).status, 200);
 
-  const identity = { clinic, kind: 'email', identity: email };
   const proxy = await post('/send-registration', { clinic, email: 'forwarded@example.test' }, true);
   assert.equal(proxy.status, 503);
   assert.equal(proxy.data.autofillCode, undefined);
+  const denied = await post('/send-login-code', { ...identity, identity: 'missing@example.test' }, true);
+  assert.deepEqual(denied.data, { ok: true });
   const signInCode = await post('/send-login-code', identity);
+  assert.equal(signInCode.data.registrationRequired, undefined);
   assert.match(signInCode.data.autofillCode, /^\d{6}$/);
   assert.equal((await post('/login-code', { ...identity, code: signInCode.data.autofillCode })).status, 200);
   assert.equal((await post('/login-code', { ...identity, code: signInCode.data.autofillCode })).status, 400);

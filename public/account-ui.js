@@ -86,10 +86,14 @@ export function createAccountUI(ui) {
     return el('p', t(channel === 'email' ? 'Check your email for the verification code.' : 'Check your SMS for the verification code.'));
   }
 
-  function showRequestedCode(form, result, requested) {
-    if (!form.isConnected) return;
+  function isCurrentRequest(form, requested) {
+    if (!form.isConnected) return false;
     const fields = new FormData(form);
-    if (Object.entries(requested).some(([key, value]) => fields.get(key) !== value)) return;
+    return Object.entries(requested).every(([key, value]) => fields.get(key) === value);
+  }
+
+  function showRequestedCode(form, result, requested) {
+    if (!isCurrentRequest(form, requested)) return;
     const code = form.elements.namedItem('code');
     if (result.autofillCode && code) {
       code.value = result.autofillCode;
@@ -158,6 +162,15 @@ export function createAccountUI(ui) {
           perform(async () => {
             const requested = { clinic, kind, identity };
             const result = await api('/auth/send-login-code', null, requested);
+            if (!isCurrentRequest(form, requested)) return;
+            if (result.registrationRequired) {
+              go('register');
+              const registration = content.querySelector('.account-form');
+              showRequestedCode(registration, result, { clinic: chosen, email: destination });
+              status(t('This email has no account at this hospital. Complete registration to sign in.'));
+              registration.elements.namedItem('name')?.focus();
+              return;
+            }
             showRequestedCode(form, result, requested);
           });
         });
@@ -182,6 +195,11 @@ export function createAccountUI(ui) {
       form.append(options('role', 'Account type', [['client', t('Patient account')], ['staff', t('Hospital staff account')]]),
         input('name', 'Full name', 'text', { autoComplete: 'name', maxLength: 80 }), email, actions(requestCode), sendHint('email'),
         codeField(), input('password', 'Password', 'password', { autoComplete: 'new-password', minLength: 10, maxLength: 128 }));
+      for (const name of ['clinic', 'email']) {
+        form.elements.namedItem(name).addEventListener('input', () => {
+          form.elements.namedItem('code').value = '';
+        });
+      }
     }
     if (pageMode === 'verify') form.append(sendHint('email'), codeField(challengeCode), trustChoice());
     if (pageMode === 'operator') {

@@ -24,7 +24,7 @@ The default sign-in uses a one-time code sent to the account email or a verified
 
 ### Verification delivery
 
-- Offline email codes are generated per request and fill in automatically in a browser on the same computer as the server. The server validates them against a short-lived in-memory entry. Offline SMS codes remain in `data/last-sms-code.txt`. Use fictional contact details for this offline mode.
+- Offline email codes are generated per request and fill in automatically in a browser on the same computer as the server. If an email is new to the selected hospital, the sign-in form opens registration and fills the registration code. The server validates codes against a short-lived in-memory entry. Offline SMS codes remain in `data/last-sms-code.txt`. Use fictional contact details for this offline mode.
 - To deliver real emails, configure `RESEND_API_KEY` and a verified sender in `AUTH_EMAIL_FROM`. [Resend Send Email](https://resend.com/docs/api-reference/emails/send-email)
 - To deliver real SMS messages for optional phone binding, configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `AUTH_SMS_FROM`. [Twilio Messages](https://www.twilio.com/docs/messaging/api/message-resource)
 - Set `AUTH_REQUIRE_DELIVERY=1` to disable offline verification delivery. For HTTPS, set `AUTH_SECURE_COOKIES=1`. Keep delivery keys out of source control.

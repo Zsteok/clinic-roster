@@ -192,6 +192,14 @@ export function accounts(db: DatabaseSync, clinicIds: string[], operatorKey: str
       const { kind, identity, account } = locate(clinic, body);
       const scope = 'passwordless:' + clinic + ':' + kind + ':' + identity + ':' + account?.id;
       if (operation === 'send-login-code') {
+        if (localRequest && kind === 'email') {
+          if (!account) {
+            const registration = 'register:' + clinic + ':' + identity;
+            const autofillCode = await issue(registration, 'email', identity, true);
+            return { data: { ok: true, registrationRequired: true, autofillCode } };
+          }
+          if (!account.active) throw new RequestError(403, 'This account is awaiting hospital approval.');
+        }
         throttle('code-login:' + clinic + ':' + kind + ':' + identity, 1, 45_000);
         const autofillCode = account?.active
           ? await issue(scope, kind === 'email' ? 'email' : 'sms', identity, localRequest) : undefined;

@@ -247,7 +247,7 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
       if (entry && request.method === 'POST') {
         if (entry[1] === 'operator' && !isLocalRequest(request)) throw new RequestError(404, 'Page unavailable.');
         const result = await users.access(entry[1], await readBody(request), device,
-          request.socket.remoteAddress ?? 'unknown', isLocalRequest(request));
+          request.socket.remoteAddress ?? 'unknown', deliveryModes.email === 'autofill' && isLocalRequest(request));
         if (result.trusted) {
           const secure = process.env.AUTH_SECURE_COOKIES === '1' ? '; Secure' : '';
           response.setHeader('Set-Cookie', 'clinic_device=' + result.trusted +
