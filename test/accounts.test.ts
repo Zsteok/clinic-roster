@@ -1,3 +1,7 @@
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { accountDelivery } from '../account-delivery.ts';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
@@ -147,4 +151,54 @@ test('verified accounts, staff approval, patient isolation, and optional trusted
 
   assert.equal((await request('/auth/logout', {}, trusted.data.token)).status, 200);
   assert.equal((await request('/dashboard', undefined, trusted.data.token)).status, 401);
+});
+
+test('offline email verification fills locally without creating a code file', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'clinic-autofill-'));
+  const server = createClinicServer(join(directory, 'clinic.sqlite'), {
+    deliver: accountDelivery(directory, {}).deliver,
+  });
+  t.after(async () => {
+    await new Promise<void>((done) => server.close(() => done()));
+    rmSync(directory, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+
+  async function post(path: string, payload: object, forwarded = false) {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (forwarded) headers['X-Forwarded-For'] = '192.0.2.15';
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/auth${path}`, {
+      method: 'POST', headers, body: JSON.stringify(payload),
+    });
+    return { status: response.status, data: await response.json() };
+  }
+
+  const clinic = 'north-bay';
+  const email = 'offline-autofill@example.test';
+  const password = 'Fictional offline test password';
+  const sent = await post('/send-registration', { clinic, email });
+  assert.equal(sent.status, 200);
+  assert.match(sent.data.autofillCode, /^\d{6}$/);
+  assert.equal((await post('/register', {
+    clinic, email, password, role: 'client', name: 'Offline example', code: sent.data.autofillCode,
+  })).status, 200);
+
+  const identity = { clinic, kind: 'email', identity: email };
+  const proxy = await post('/send-registration', { clinic, email: 'forwarded@example.test' }, true);
+  assert.equal(proxy.status, 503);
+  assert.equal(proxy.data.autofillCode, undefined);
+  const signInCode = await post('/send-login-code', identity);
+  assert.match(signInCode.data.autofillCode, /^\d{6}$/);
+  assert.equal((await post('/login-code', { ...identity, code: signInCode.data.autofillCode })).status, 200);
+  assert.equal((await post('/login-code', { ...identity, code: signInCode.data.autofillCode })).status, 400);
+
+  const passwordStep = await post('/login', { ...identity, password });
+  assert.match(passwordStep.data.autofillCode, /^\d{6}$/);
+  assert.equal((await post('/verify-login', {
+    challenge: passwordStep.data.challenge, code: passwordStep.data.autofillCode,
+  })).status, 200);
+  assert.equal(existsSync(join(directory, 'last-email-code.txt')), false);
 });

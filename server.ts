@@ -63,7 +63,7 @@ async function readBody(request: IncomingMessage) {
   throw new RequestError(400, 'Send a valid JSON object.');
 }
 
-function localOperator(request: IncomingMessage) {
+function isLocalRequest(request: IncomingMessage) {
   const address = request.socket.remoteAddress ?? '';
   const authority = request.headers.host ?? '';
   return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address) &&
@@ -212,7 +212,7 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
     response.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'");
     try {
       const path = new URL(request.url ?? '/', 'http://localhost').pathname;
-      const asset = path === '/operator' && localOperator(request) ? assets.get('/') : assets.get(path);
+      const asset = path === '/operator' && isLocalRequest(request) ? assets.get('/') : assets.get(path);
       if (request.method === 'GET' && asset) {
         response.setHeader('Content-Type', asset[1]);
         response.end(readFileSync(resolve(directory, 'public', asset[0])));
@@ -237,15 +237,17 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
         return;
       }
       if (path === '/api/auth/modes' && request.method === 'GET') {
-        json(response, 200, deliveryModes);
+        const email = deliveryModes.email === 'autofill' && !isLocalRequest(request) ? 'unavailable' : deliveryModes.email;
+        json(response, 200, { ...deliveryModes, email });
         return;
       }
       const device = request.headers.cookie?.split(';').map((value) => value.trim())
         .find((value) => value.startsWith('clinic_device='))?.slice('clinic_device='.length) ?? '';
       const entry = /^\/api\/auth\/(send-registration|register|send-login-code|login-code|login|verify-login|operator)$/.exec(path);
       if (entry && request.method === 'POST') {
-        if (entry[1] === 'operator' && !localOperator(request)) throw new RequestError(404, 'Page unavailable.');
-        const result = await users.access(entry[1], await readBody(request), device, request.socket.remoteAddress ?? 'unknown');
+        if (entry[1] === 'operator' && !isLocalRequest(request)) throw new RequestError(404, 'Page unavailable.');
+        const result = await users.access(entry[1], await readBody(request), device,
+          request.socket.remoteAddress ?? 'unknown', isLocalRequest(request));
         if (result.trusted) {
           const secure = process.env.AUTH_SECURE_COOKIES === '1' ? '; Secure' : '';
           response.setHeader('Set-Cookie', 'clinic_device=' + result.trusted +
@@ -258,7 +260,7 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
       const bearer = request.headers.authorization?.replace(/^Bearer /, '') ?? '';
       const session = sessions.get(bearer);
       if (!session || session.expires <= Date.now()) throw new RequestError(401, 'Select a demo role to continue.');
-      if (session.authenticated && session.role === 'admin' && !localOperator(request)) {
+      if (session.authenticated && session.role === 'admin' && !isLocalRequest(request)) {
         throw new RequestError(404, 'Page unavailable.');
       }
       const { clinic, role } = session;

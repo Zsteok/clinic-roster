@@ -7,6 +7,7 @@ export function createAccountUI(ui) {
   let credential = 'code';
   let identity = '';
   let challenge;
+  let challengeCode = '';
   let feedback = '';
   let sending = false;
 
@@ -64,9 +65,9 @@ export function createAccountUI(ui) {
     return options('clinic', 'Hospital', choices, clinic);
   }
 
-  function codeField() {
+  function codeField(value = '') {
     return input('code', 'Verification code', 'text',
-      { inputMode: 'numeric', autoComplete: 'one-time-code', pattern: '[0-9]{6}', maxLength: 6 });
+      { inputMode: 'numeric', autoComplete: 'one-time-code', pattern: '[0-9]{6}', maxLength: 6, value });
   }
 
   function trustChoice() {
@@ -79,15 +80,31 @@ export function createAccountUI(ui) {
 
   function sendHint(channel) {
     const selected = ui.deliveryModes()[channel];
-    if (selected === 'local') return el('p', t(channel === 'email' ? 'Offline email verification code: data/last-email-code.txt' : 'Offline SMS verification code: data/last-sms-code.txt'));
+    if (selected === 'autofill') return el('p', t('Offline email codes fill in automatically.'));
+    if (selected === 'local') return el('p', t('Offline SMS verification code: data/last-sms-code.txt'));
     if (selected === 'unavailable') return el('p', t('Verification delivery is unavailable.'));
     return el('p', t(channel === 'email' ? 'Check your email for the verification code.' : 'Check your SMS for the verification code.'));
+  }
+
+  function showRequestedCode(form, result, requested) {
+    if (!form.isConnected) return;
+    const fields = new FormData(form);
+    if (Object.entries(requested).some(([key, value]) => fields.get(key) !== value)) return;
+    const code = form.elements.namedItem('code');
+    if (result.autofillCode && code) {
+      code.value = result.autofillCode;
+      status(t('Verification code filled in.'));
+    } else {
+      status(t('Verification code requested.'));
+    }
   }
 
   function entry(reset = false) {
     if (reset) {
       screen = 'login';
       credential = 'code';
+      challenge = undefined;
+      challengeCode = '';
       feedback = '';
     }
     ui.entryHeading();
@@ -139,8 +156,9 @@ export function createAccountUI(ui) {
           clinic = chosen;
           identity = destination;
           perform(async () => {
-            await api('/auth/send-login-code', null, { clinic, kind, identity });
-            status(t('Verification code requested.'));
+            const requested = { clinic, kind, identity };
+            const result = await api('/auth/send-login-code', null, requested);
+            showRequestedCode(form, result, requested);
           });
         });
         form.append(actions(request), hint, codeField(), trustChoice());
@@ -156,15 +174,16 @@ export function createAccountUI(ui) {
         perform(async () => {
           const data = Object.fromEntries(new FormData(form));
           clinic = data.clinic;
-          await api('/auth/send-registration', null, { clinic, email: data.email });
-          status(t('Verification code requested.'));
+          const requested = { clinic, email: data.email };
+          const result = await api('/auth/send-registration', null, requested);
+          showRequestedCode(form, result, requested);
         });
       });
       form.append(options('role', 'Account type', [['client', t('Patient account')], ['staff', t('Hospital staff account')]]),
         input('name', 'Full name', 'text', { autoComplete: 'name', maxLength: 80 }), email, actions(requestCode), sendHint('email'),
         codeField(), input('password', 'Password', 'password', { autoComplete: 'new-password', minLength: 10, maxLength: 128 }));
     }
-    if (pageMode === 'verify') form.append(sendHint('email'), codeField(), trustChoice());
+    if (pageMode === 'verify') form.append(sendHint('email'), codeField(challengeCode), trustChoice());
     if (pageMode === 'operator') {
       form.append(input('key', 'Local operator key', 'password', { maxLength: 128, autoComplete: 'off' }),
         el('p', t('Find the local operator key in the project data folder.')));
@@ -174,7 +193,11 @@ export function createAccountUI(ui) {
     const submit = el('button', caption, 'primary');
     submit.type = 'submit';
     const submitRow = actions(submit);
-    if (pageMode === 'verify') submitRow.append(button('Back to sign in', () => go('login')));
+    if (pageMode === 'verify') submitRow.append(button('Back to sign in', () => {
+      challenge = undefined;
+      challengeCode = '';
+      go('login');
+    }));
     if (pageMode === 'login') {
       submitRow.append(button(credential === 'code' ? 'Use password' : 'Use verification code', () => {
         const data = Object.fromEntries(new FormData(form));
@@ -205,6 +228,7 @@ export function createAccountUI(ui) {
         if (page === 'verify') {
           await ui.open(await api('/auth/verify-login', null, { challenge, code: data.code, trust: data.trust === 'on' }));
           challenge = undefined;
+          challengeCode = '';
           screen = 'login';
           return;
         }
@@ -221,6 +245,7 @@ export function createAccountUI(ui) {
         const result = await api('/auth/login', null, data);
         if (result.challenge) {
           challenge = result.challenge;
+          challengeCode = result.autofillCode ?? '';
           go('verify');
         } else {
           await ui.open(result);

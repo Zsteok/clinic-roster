@@ -24,10 +24,10 @@ The default sign-in uses a one-time code sent to the account email or a verified
 
 ### Verification delivery
 
-- By default, the newest local test email and SMS codes are written to `data/last-email-code.txt` and `data/last-sms-code.txt`. They are never included in API responses. Use fictional contact details for this offline mode.
+- Offline email codes are generated per request and fill in automatically in a browser on the same computer as the server. The server validates them against a short-lived in-memory entry. Offline SMS codes remain in `data/last-sms-code.txt`. Use fictional contact details for this offline mode.
 - To deliver real emails, configure `RESEND_API_KEY` and a verified sender in `AUTH_EMAIL_FROM`. [Resend Send Email](https://resend.com/docs/api-reference/emails/send-email)
 - To deliver real SMS messages for optional phone binding, configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `AUTH_SMS_FROM`. [Twilio Messages](https://www.twilio.com/docs/messaging/api/message-resource)
-- Set `AUTH_REQUIRE_DELIVERY=1` to disable local verification files. For HTTPS, set `AUTH_SECURE_COOKIES=1`. Keep delivery keys out of source control.
+- Set `AUTH_REQUIRE_DELIVERY=1` to disable offline verification delivery. For HTTPS, set `AUTH_SECURE_COOKIES=1`. Keep delivery keys out of source control.
 
 Passwords use salted scrypt hashes. Trusted browsers use revocable, expiring cookies and the server stores only token digests. [Node.js crypto](https://nodejs.org/api/crypto.html#cryptoscryptpassword-salt-keylen-options-callback)
 

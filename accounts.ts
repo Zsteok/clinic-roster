@@ -88,7 +88,7 @@ export function accounts(db: DatabaseSync, clinicIds: string[], operatorKey: str
   }
 
   const mac = (scope: string, code: string) => createHmac('sha256', signingKey).update(scope + ':' + code).digest();
-  async function issue(scope: string, channel: 'email' | 'sms', destination: string) {
+  async function issue(scope: string, channel: 'email' | 'sms', destination: string, localRequest = false) {
     if (Date.now() - (codes.get(scope)?.issued ?? 0) < 45_000) {
       throw new RequestError(429, 'Wait before requesting another code.');
     }
@@ -98,8 +98,9 @@ export function accounts(db: DatabaseSync, clinicIds: string[], operatorKey: str
     const entry = { value: mac(scope, code), issued, until: issued + expiry, misses: 0, ready: false };
     codes.set(scope, entry);
     try {
-      await deliver(channel, destination, code);
+      const result = await deliver(channel, destination, code, localRequest);
       entry.ready = true;
+      return result === 'autofill' && channel === 'email' && localRequest ? code : undefined;
     } catch (error) {
       if (codes.get(scope) === entry) codes.delete(scope);
       throw error;
@@ -144,7 +145,7 @@ export function accounts(db: DatabaseSync, clinicIds: string[], operatorKey: str
     return { kind, identity, account };
   }
 
-  async function access(operation: string, body: Record<string, unknown>, device: string, ip: string): Promise<Envelope> {
+  async function access(operation: string, body: Record<string, unknown>, device: string, ip: string, localRequest: boolean): Promise<Envelope> {
     throttle('ip:' + ip, 90, 15 * 60_000);
     if (operation === 'verify-login') {
       const challenge = typeof body.challenge === 'string' && challenges.get(body.challenge);
@@ -167,10 +168,9 @@ export function accounts(db: DatabaseSync, clinicIds: string[], operatorKey: str
       const email = emailAddress(body.email);
       const scope = 'register:' + clinic + ':' + email;
       if (operation === 'send-registration') {
-        if (!db.prepare('SELECT id FROM user_account WHERE clinic=? AND email=?').get(clinic, email)) {
-          await issue(scope, 'email', email);
-        }
-        return { data: { ok: true } };
+        const existing = db.prepare('SELECT id FROM user_account WHERE clinic=? AND email=?').get(clinic, email);
+        const autofillCode = existing ? undefined : await issue(scope, 'email', email, localRequest);
+        return { data: { ok: true, autofillCode } };
       }
       const name = required(body.name, 'full name');
       const role = choice(body.role, ['client', 'staff'], 'account type');
@@ -193,8 +193,9 @@ export function accounts(db: DatabaseSync, clinicIds: string[], operatorKey: str
       const scope = 'passwordless:' + clinic + ':' + kind + ':' + identity + ':' + account?.id;
       if (operation === 'send-login-code') {
         throttle('code-login:' + clinic + ':' + kind + ':' + identity, 1, 45_000);
-        if (account?.active) await issue(scope, kind === 'email' ? 'email' : 'sms', identity);
-        return { data: { ok: true } };
+        const autofillCode = account?.active
+          ? await issue(scope, kind === 'email' ? 'email' : 'sms', identity, localRequest) : undefined;
+        return { data: { ok: true, autofillCode } };
       }
       consume(scope, body.code);
       if (!account?.active) throw new RequestError(400, 'Enter a valid, unexpired verification code.');
@@ -213,10 +214,10 @@ export function accounts(db: DatabaseSync, clinicIds: string[], operatorKey: str
       if (/^[A-Za-z0-9_-]{43}$/.test(device) &&
           db.prepare('SELECT 1 FROM trusted_browser WHERE account=? AND secret=? AND expires>?')
             .get(account.id, digest(device), Date.now())) return sessionFor(account, false, device);
-      await issue('login:' + account.id, 'email', account.email);
+      const autofillCode = await issue('login:' + account.id, 'email', account.email, localRequest);
       const challenge = token();
       challenges.set(challenge, { account: account.id, until: Date.now() + expiry });
-      return { data: { challenge } };
+      return { data: { challenge, autofillCode } };
     }
     throw new RequestError(404, 'Operation unavailable.');
   }

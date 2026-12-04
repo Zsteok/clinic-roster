@@ -2,13 +2,14 @@ import { join } from 'node:path';
 import { writeFileSync } from 'node:fs';
 import { RequestError } from './operations.ts';
 
-export type Delivery = (channel: 'email' | 'sms', destination: string, code: string) => Promise<void>;
+export type Delivery = (channel: 'email' | 'sms', destination: string, code: string,
+                        localRequest: boolean) => Promise<void | 'autofill'>;
 
 export function accountDelivery(dataDir: string, env = process.env) {
   const emailConfigured = Boolean(env.RESEND_API_KEY && env.AUTH_EMAIL_FROM);
   const smsConfigured = Boolean(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && env.AUTH_SMS_FROM);
   const local = env.AUTH_REQUIRE_DELIVERY !== '1';
-  const deliver: Delivery = async (channel, destination, code) => {
+  const deliver: Delivery = async (channel, destination, code, localRequest) => {
     const text = `Clinic Roster verification code: ${code}. It expires after 10 minutes.`;
     let response: Response;
     try {
@@ -29,8 +30,9 @@ export function accountDelivery(dataDir: string, env = process.env) {
           signal: AbortSignal.timeout(10_000),
         });
       } else {
-        if (!local) throw new Error('Message delivery unconfigured');
-        writeFileSync(join(dataDir, 'last-' + channel + '-code.txt'),
+        if (!local || (channel === 'email' && !localRequest)) throw new Error('Message delivery unconfigured');
+        if (channel === 'email') return 'autofill';
+        writeFileSync(join(dataDir, 'last-sms-code.txt'),
           [text, 'Destination: ' + destination, 'Issued: ' + new Date().toISOString(), ''].join('\n'),
           { encoding: 'utf8', mode: 0o600 });
         return;
@@ -40,6 +42,6 @@ export function accountDelivery(dataDir: string, env = process.env) {
       throw new RequestError(503, 'Verification delivery is unavailable.');
     }
   };
-  return { deliver, deliveryModes: { email: emailConfigured ? 'provider' : local ? 'local' : 'unavailable',
+  return { deliver, deliveryModes: { email: emailConfigured ? 'provider' : local ? 'autofill' : 'unavailable',
     sms: smsConfigured ? 'provider' : local ? 'local' : 'unavailable' } };
 }
