@@ -1,5 +1,6 @@
 import { languages, translate, localizedError, auditSubject } from './i18n.js';
 import { createPortalViews } from './portal-ui.js';
+import { createContactView } from './contact-ui.js';
 
 const find = (selector) => document.querySelector(selector);
 const content = find('#content');
@@ -156,13 +157,14 @@ function setNotice(message, appendRefresh = false) {
 }
 
 async function load(token, mode) {
-  const [dashboard, operations, care, portal] = await Promise.all([
+  const [dashboard, operations, care, portal, contacts] = await Promise.all([
     api('/dashboard', token),
     mode === 'client' ? null : api('/operations', token),
     mode === 'client' ? null : api('/care', token),
     api('/portal', token),
+    api('/contacts', token),
   ]);
-  return { dashboard, operations, care, portal, token };
+  return { dashboard, operations, care, portal, contacts, token };
 }
 
 async function start() {
@@ -502,7 +504,7 @@ function activity() {
   const { dashboard, operations } = session;
   content.append(
     table('Audit trail', ['Action', 'Record', 'Role', 'Time'],
-      operations.audit.map((item) => [t(item.action), auditSubject(locale, item.subject), t(human(item.actor)), textDate(item.created)])),
+      operations.audit.map((item) => [t(item.action), t(auditSubject(locale, item.subject)), t(human(item.actor)), textDate(item.created)])),
     table('Demo reminder outbox', ['Patient', 'Due', 'Status'],
       dashboard.reminders.map((item) => [item.client, textDate(item.due), tag(item.state)])),
   );
@@ -758,6 +760,18 @@ const portalUI = createPortalViews({
   scope: () => clinic.value + ':' + session.dashboard.role,
 });
 
+const contactUI = createContactView({
+  el, t, button, actions, table, edit, field, mutate, content, toolbar, textDate, setNotice,
+  formatNumber: (value) => number.format(value),
+  session: () => session,
+  newSupport: portalUI.newSupport,
+  openSupport: () => {
+    if (pending) return;
+    portalUI.selectSupport();
+    switchView('requests');
+  },
+});
+
 const views = {
   overview: ['Overview', 'Operations overview', 'Patient flow, bed capacity and department census.', overview],
   patients: ['Patients', 'Patient registry', 'Register patients and review encounter history.', patientDirectory],
@@ -774,11 +788,12 @@ const views = {
   roster: ['Staff roster', 'Staff roster', 'Review department coverage and manage staff shifts.', roster],
   supplies: ['Supplies', 'Department supplies', 'Track stock levels, receipts and issues by department.', supplies],
   activity: ['Audit & reminders', 'Audit & reminders', 'Review recorded changes and simulated reminder delivery.', activity],
+  contact: ['Contact', 'Contact the hospital', 'Find online support, department duty phones and the hospital emergency line.', contactUI.show],
 };
 
 function visibleViews() {
   const mode = session.dashboard.role;
-  if (mode === 'client') return ['portal', 'appointments', 'preparation', 'requests', 'documents'];
+  if (mode === 'client') return ['portal', 'appointments', 'preparation', 'requests', 'documents', 'contact'];
   return Object.keys(views).filter((name) => name !== 'portal' && (name !== 'activity' || mode === 'admin'));
 }
 
@@ -797,11 +812,18 @@ function render() {
   find('#view-title').textContent = t(title);
   find('#view-description').textContent = t(description);
   const navigation = find('#navigation');
-  navigation.replaceChildren(...visibleViews().map((name) => {
+  const pages = el('div', null, 'nav-pages');
+  navigation.replaceChildren(pages);
+  for (const name of visibleViews()) {
     const item = button(views[name][0], () => switchView(name));
     if (name === view) item.setAttribute('aria-current', 'page');
-    return item;
-  }));
+    if (name === 'contact') {
+      item.dataset.contact = '';
+      navigation.append(item);
+    } else {
+      pages.append(item);
+    }
+  }
   const refresh = button('Refresh', async () => {
     if (pending) return;
 

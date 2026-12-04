@@ -3,7 +3,7 @@ import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import { choice, departments, positiveId, RequestError, required } from './operations.ts';
 import type { Session } from './operations.ts';
 
-const requestTypes = ['General question', 'Repeat prescription request', 'Referral enquiry', 'Appointment change', 'Earlier appointment'] as const;
+const requestTypes = ['General question', 'Online support', 'Repeat prescription request', 'Referral enquiry', 'Appointment change', 'Earlier appointment'] as const;
 const documentTypes = ['Visit summary', 'Test report', 'Referral letter'] as const;
 const arrivalOptions = ['No assistance requested', 'Interpreter', 'Mobility assistance', 'Other assistance'] as const;
 

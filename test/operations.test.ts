@@ -254,3 +254,53 @@ test('patient portal workflow joins preparation, messages, scheduling and expiri
   assert.equal((await request(link, client)).status, 404);
   assert.equal((await open(anotherGrant.token)).status, 404);
 });
+
+test('the contact directory publishes only configured phone lines and tenant duty coverage', async (t) => {
+  const app = await fixture();
+  t.after(app.close);
+  const admin = await app.login('north-bay', 'admin');
+  const staff = await app.login('north-bay', 'staff');
+  const client = await app.login('north-bay', 'client');
+  const other = await app.login('harbour', 'admin');
+
+  assert.equal((await app.request('/contacts')).status, 401);
+  const baseline = (await app.request('/contacts', client)).data;
+  assert.equal(baseline.emergency.extension, '7000');
+  assert.equal(baseline.emergency.phone, null);
+  assert.equal(baseline.departments.length, 5);
+
+  const record = { destination: 'Hospital emergency line', extension: '7300', phone: '+1 (416) 555-0104' };
+  assert.equal((await app.request('/contacts', staff, record)).status, 403);
+  assert.equal((await app.request('/contacts', client, record)).status, 403);
+  assert.equal((await app.request('/contacts', admin, { ...record, phone: 'tel:999;extension=1' })).status, 400);
+  assert.equal((await app.request('/contacts', admin, { ...record, extension: 'desk' })).status, 400);
+  assert.equal((await app.request('/contacts', admin, record)).status, 200);
+  const configured = (await app.request('/contacts', client)).data.emergency;
+  assert.deepEqual(configured.phone, { display: record.phone, dial: '+14165550104' });
+  assert.equal((await app.request('/contacts', other)).data.emergency.phone, null);
+
+  const roster = (await app.request('/operations', admin)).data.shifts;
+  const existing = roster.find((item: { id: number; staff: string }) => item.staff === 'Jordan Park');
+  if (existing) assert.equal((await app.request('/operations/remove-shift', admin, { id: existing.id })).status, 200);
+  const now = Date.now();
+  const shift = {
+    staff: 'Jordan Park', department: 'Surgery',
+    starts: new Date(now - 30 * 60_000).toISOString(), ends: new Date(now + 60 * 60_000).toISOString(),
+  };
+  assert.equal((await app.request('/operations/shift', admin, shift)).status, 200);
+  const directory = (await app.request('/contacts', client)).data.departments;
+  const surgery = directory.find((item: { destination: string }) => item.destination === 'Surgery');
+  assert.ok(surgery.onDuty.some((item: { staff: string; ends: string }) => item.staff === shift.staff && item.ends === shift.ends));
+  assert.ok(!JSON.stringify((await app.request('/contacts', other)).data).includes(shift.staff));
+
+  assert.equal((await app.request('/contacts', admin, { ...record, phone: '' })).status, 200);
+  assert.equal((await app.request('/contacts', client)).data.emergency.phone, null);
+  const request = await app.request('/portal/request', client, {
+    kind: 'Online support', department: 'Outpatients', subject: 'Access question', text: 'How should I prepare?',
+  });
+  assert.equal(request.status, 200);
+  const id = request.data.id;
+  assert.equal((await app.request('/portal/reply', staff, { id, text: 'Please review visit preparation.' })).status, 200);
+  assert.equal((await app.request('/portal/case/' + id, client)).data.messages.length, 2);
+  assert.equal((await app.request('/portal/case/' + id, other)).status, 404);
+});

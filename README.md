@@ -37,6 +37,12 @@ Choose **Language** at the top of the left sidebar. English, Traditional Chinese
 3. Request an earlier time from an upcoming visit. Staff can enter a proposed time. Switch back to Client to accept it. Acceptance checks availability again and keeps the original appointment ID, payment state, and visit preparation.
 4. As Staff, create a draft document for **Demo Client**, then publish it. As Client, open or print the document, or create a read-only link that works on the same computer and expires in 24 hours. Use **Shared links** to revoke it. Guest views and document changes appear in the patient activity history.
 
+## Hospital contact directory
+
+Select **Contact** at the bottom of the sidebar. Patients can start a non-urgent support conversation. Staff can reply in the support inbox. The department directory shows active shifts, their end times, and the department duty line.
+
+Administrators can configure each hospital’s emergency line and departmental phone numbers. A configured direct number opens the device’s dialer through a telephone link. Demo extensions are shown when no direct number is configured. Support messages stay inside the offline demo.
+
 ## International feature benchmark
 
 | Market and service | Evidence and relevance |

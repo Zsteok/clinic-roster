@@ -4,6 +4,7 @@ export function createPortalViews(ui) {
   let scope;
   let selectedCase;
   let selectedDocument;
+  let requestFilter = '';
 
   function context() {
     const session = ui.session();
@@ -11,6 +12,7 @@ export function createPortalViews(ui) {
     if (key !== scope) {
       scope = key;
       selectedCase = selectedDocument = undefined;
+      requestFilter = '';
     }
     return session;
   }
@@ -60,17 +62,22 @@ export function createPortalViews(ui) {
     return document.documentElement.lang;
   }
 
-  function newRequest(kind, appointment) {
+  function newRequest(kind, appointment, support = false) {
     const session = context();
     const visits = upcoming(session).map((item) => [item.id, textDate(item.starts) + ' · ' + item.staff]);
-    edit('New service request', 'Submit request', [
+    const fields = support ? [] : [
       select('kind', 'Request type', session.portal.requestTypes, kind),
       select('department', 'Department', session.portal.departments, 'Outpatients'),
       select('appointment', 'Linked appointment', [['', t('No linked appointment')], ...visits], appointment),
+    ];
+    edit(support ? 'Start support conversation' : 'New service request', 'Submit request', [
+      ...fields,
       field('text', 'subject', 'Subject', null, null, 100),
       field('textarea', 'text', 'Message', null, null, 1500),
     ], (values) => mutate('/portal/request', {
-      ...values, appointment: values.appointment ? Number(values.appointment) : null,
+      ...values, kind: support ? 'Online support' : values.kind,
+      department: support ? 'Outpatients' : values.department,
+      appointment: values.appointment ? Number(values.appointment) : null,
     }, 'Request submitted.'));
   }
 
@@ -95,6 +102,12 @@ export function createPortalViews(ui) {
     header.append(heading);
     section.append(header);
     return { section, heading };
+  }
+
+  function selectSupport() {
+    context();
+    requestFilter = 'Online support';
+    selectedCase = undefined;
   }
 
   function requests() {
@@ -148,12 +161,32 @@ export function createPortalViews(ui) {
         if (id === selectedCase) detail.setAttribute('aria-busy', 'false');
       }
     }
-    const rows = portal.cases.map((row) => [
-      row.name, t(row.kind), row.demo ? t(row.subject) : row.subject, t(row.department),
-      tag(row.status), textDate(row.updated), button('Open request', () => open(row.id, true)),
-    ]);
-    content.append(table('Service request queue', ['Patient', 'Request type', 'Subject', 'Department', 'Status', 'Updated', 'Actions'], rows), detail);
-    if (portal.cases.some((item) => item.id === selectedCase)) open(selectedCase);
+    const filter = el('div', null, 'filter');
+    const filterLabel = el('label', t('Request type'));
+    const picker = el('select');
+    picker.append(new Option(t('All request types'), ''),
+      ...portal.requestTypes.map((kind) => new Option(t(kind), kind)));
+    picker.value = requestFilter;
+    filterLabel.append(picker);
+    filter.append(filterLabel);
+    const queue = el('div');
+    function drawQueue() {
+      const rows = portal.cases.filter((row) => !requestFilter || row.kind === requestFilter).map((row) => [
+        row.name, t(row.kind), row.demo ? t(row.subject) : row.subject, t(row.department),
+        tag(row.status), textDate(row.updated), button('Open request', () => open(row.id, true)),
+      ]);
+      queue.replaceChildren(table('Service request queue', ['Patient', 'Request type', 'Subject', 'Department', 'Status', 'Updated', 'Actions'], rows));
+    }
+    picker.addEventListener('change', () => {
+      requestFilter = picker.value;
+      selectedCase = undefined;
+      detail.removeAttribute('aria-busy');
+      detail.replaceChildren();
+      drawQueue();
+    });
+    content.append(filter, queue, detail);
+    drawQueue();
+    if (portal.cases.some((item) => item.id === selectedCase && (!requestFilter || item.kind === requestFilter))) open(selectedCase);
   }
 
   function writeDocument() {
@@ -275,5 +308,6 @@ export function createPortalViews(ui) {
     content.append(table('Visit preparation queue', ['Patient', 'Start time', 'Visit assistance', 'Preparation notes', 'Status', 'Actions'], rows));
   }
 
-  return { home, requests, documents, preparation, downloadCalendar, guest };
+  return { home, requests, documents, preparation, downloadCalendar, guest, selectSupport,
+    newSupport: () => newRequest('Online support', null, true) };
 }

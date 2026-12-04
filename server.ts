@@ -9,6 +9,7 @@ import { hospitalOperations, RequestError } from './operations.ts';
 import type { Session } from './operations.ts';
 import { careServices } from './care-services.ts';
 import { patientPortal } from './patient-portal.ts';
+import { hospitalContacts } from './hospital-contacts.ts';
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const roles = ['admin', 'staff', 'client'] as const;
@@ -25,6 +26,7 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/portal-ui.js', ['portal-ui.js', 'text/javascript; charset=utf-8']],
+  ['/contact-ui.js', ['contact-ui.js', 'text/javascript; charset=utf-8']],
   ['/i18n.js', ['i18n.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
 ]);
@@ -134,6 +136,7 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
   }
 
   const portal = patientPortal(db, Object.keys(clinics), transaction, operations.log, moveBooking, ensureAvailable);
+  const contacts = hospitalContacts(db, transaction, operations.log);
   const sessions = new Map<string, Session>();
   const deliver = db.prepare("UPDATE reminder SET state='sent' WHERE state='queued' AND due<=?");
   const worker = setInterval(() => {
@@ -181,6 +184,14 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
       const session = sessions.get(request.headers.authorization?.replace(/^Bearer /, '') ?? '');
       if (!session || session.expires <= Date.now()) throw new RequestError(401, 'Select a demo role to continue.');
       const { clinic, role } = session;
+      if (path === '/api/contacts' && request.method === 'GET') {
+        json(response, 200, contacts.snapshot(session));
+        return;
+      }
+      if (path === '/api/contacts' && request.method === 'POST') {
+        json(response, 200, contacts.update(session, await readBody(request)));
+        return;
+      }
       if (path === '/api/portal' && request.method === 'GET') {
         json(response, 200, portal.snapshot(session));
         return;
