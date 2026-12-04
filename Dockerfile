@@ -1,6 +1,6 @@
 FROM node:24-slim
 WORKDIR /app
-COPY --chown=node:node package.json server.ts operations.ts ./
+COPY --chown=node:node package.json server.ts operations.ts care-services.ts ./
 COPY --chown=node:node public/ public/
 RUN mkdir data && chown node:node data
 USER node

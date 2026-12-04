@@ -44,6 +44,8 @@ const textDate = (value) => date.format(new Date(value));
 const activeStates = ['waiting', 'in_care', 'admitted'];
 let session = null;
 let view = 'overview';
+let selectedPatient;
+const careFilters = { handoffState: 'active', assignee: '', department: '', stockLevel: '', supplyQuery: '' };
 let pending = false;
 let submitForm;
 
@@ -150,11 +152,12 @@ function setNotice(message, appendRefresh = false) {
 }
 
 async function load(token, mode) {
-  const [dashboard, operations] = await Promise.all([
+  const [dashboard, operations, care] = await Promise.all([
     api('/dashboard', token),
     mode === 'client' ? null : api('/operations', token),
+    mode === 'client' ? null : api('/care', token),
   ]);
-  return { dashboard, operations, token };
+  return { dashboard, operations, care, token };
 }
 
 async function start() {
@@ -166,6 +169,8 @@ async function start() {
     const mode = role.value;
     const { token } = await api('/session', null, { clinic: clinic.value, role: mode });
     session = await load(token, mode);
+    selectedPatient = undefined;
+    Object.assign(careFilters, { handoffState: 'active', assignee: '', department: '', stockLevel: '', supplyQuery: '' });
     if (!visibleViews().includes(view)) view = mode === 'client' ? 'appointments' : 'overview';
     render();
   } catch (error) {
@@ -214,7 +219,7 @@ function select(name, label, choices, value) {
   return field('select', name, label,
     choices.map((item) => {
       if (Array.isArray(item)) return item;
-      return [item, ['department', 'priority', 'kind'].includes(name) ? t(item) : item];
+      return [item, ['department', 'priority', 'kind', 'category', 'unit'].includes(name) ? t(item) : item];
     }), value);
 }
 
@@ -232,13 +237,14 @@ function edit(title, label, definition, onSubmit) {
     const wrapper = el('div', null, 'field');
     const caption = el('label', t(label));
     caption.htmlFor = 'field-' + name;
-    const input = el(type === 'select' ? 'select' : 'input');
+    const input = el(['select', 'textarea'].includes(type) ? type : 'input');
     input.name = name;
     input.id = caption.htmlFor;
-    input.required = true;
+    input.required = !options?.some(([key]) => key === '');
     if (type === 'select') input.append(...options.map(([key, text]) => new Option(text, key)));
     else {
-      input.type = type;
+      if (input instanceof HTMLInputElement) input.type = type;
+      if (type === 'number') input.min = name === 'reorder' ? '0' : '1';
       if (maxLength) input.maxLength = maxLength;
     }
     if (value != null) input.value = value;
@@ -334,6 +340,7 @@ function encounterTable(encounters, title = 'Encounter board') {
           waiting && encounterAction(item.id, 'start', 'Care started.'),
           waiting && quick('Left', '/operations/encounter', { id: item.id, action: 'left' }, 'Departure recorded.'),
           inCare && button(item.state === 'admitted' ? 'Transfer' : 'Admit', () => assignBed(item)),
+          (waiting || inCare) && button('Assign handoff', () => assignHandoff(item.id)),
           inCare && button('Order', () => requestOrder(item)),
           inCare && quick(item.state === 'admitted' ? 'Discharge' : 'Complete', '/operations/encounter',
             { id: item.id, action: 'complete' }, 'Encounter completed.'),
@@ -356,7 +363,13 @@ function overview() {
     ['Open orders', counts(orders, 'requested') + counts(orders, 'in_progress')],
     ['Booked appointments', dashboard.appointments.filter((item) => item.status === 'booked').length],
   ]), encounterTable(active.slice(0, 6), 'Active patient flow'),
-  table('Department census', ['Department', 'Waiting', 'In care', 'Admitted'], load));
+  table('Department census', ['Department', 'Waiting', 'In care', 'Admitted'], load),
+  table('Operational follow-up', ['Worklist', 'Count', 'Actions'], [
+    [t('Active handoffs'), session.care.handoffs.filter((item) => item.state !== 'done').length,
+      button('View handoffs', () => switchView('handoffs'))],
+    [t('At reorder threshold'), session.care.supplies.filter((item) => item.on_hand <= item.reorder_at).length,
+      button('View supplies', () => switchView('supplies'))],
+  ]));
 }
 
 function patientDirectory() {
@@ -373,9 +386,9 @@ function patientDirectory() {
       session.operations.patients.filter(({ name, reference }) => (name + ' ' + reference).toLowerCase().includes(query))
         .map((patient) => {
           const history = session.operations.encounters.filter((item) => item.patient === patient.id);
-          return [patient.reference, patient.name, history.length, button('View encounters', () => {
+          return [patient.reference, patient.name, history.length, actions(button('Open care record', () => openCareRecord(patient.id)), button('View encounters', () => {
             results.replaceChildren(encounterTable(history, patient.name + ' · ' + t('Encounter history')));
-          })];
+          }))];
         })));
   }
   input.addEventListener('input', display);
@@ -488,14 +501,260 @@ function activity() {
   );
 }
 
+function addCareNote(patient, encounters) {
+  const links = [['', t('General patient record')], ...encounters.map((visit) => [
+    visit.id, t(visit.department) + ' · ' + textDate(visit.arrived),
+  ])];
+  edit('Add care note', 'File note', [
+    select('kind', 'Note type', session.care.noteTypes),
+    select('encounter', 'Linked encounter', links, ''),
+    field('textarea', 'text', 'Note', null, null, 600),
+  ], (values) => mutate('/care/note', {
+    ...values, patient, encounter: values.encounter ? Number(values.encounter) : null,
+  }, 'Care note filed.'));
+}
+
+function openCareRecord(patient) {
+  if (pending) return;
+  selectedPatient = patient;
+  view = 'records';
+  setNotice('');
+  render();
+  find('#view-title').focus();
+}
+
+function careRecords() {
+  const { operations, token } = session;
+  const patients = operations.patients;
+  if (!patients.some((patient) => patient.id === selectedPatient)) selectedPatient = patients[0]?.id;
+  const picker = el('select');
+  picker.id = 'record-patient';
+  picker.append(...patients.map((patient) => new Option(patient.name + ' · ' + patient.reference, patient.id)));
+  picker.value = selectedPatient ?? '';
+  const label = el('label', t('Patient'));
+  label.htmlFor = picker.id;
+  const filter = el('div', null, 'filter');
+  label.append(picker);
+  filter.append(label);
+  const results = el('div');
+  content.append(filter, results);
+
+  function show() {
+    selectedPatient = Number(picker.value);
+    const patient = selectedPatient;
+    const visits = operations.encounters.filter((item) => item.patient === patient);
+    const current = results;
+    current.replaceChildren();
+    current.setAttribute('aria-busy', 'true');
+    toolbar.querySelector('[data-care-form]')?.remove();
+    if (!patient) {
+      current.textContent = t('No matching records.');
+      current.setAttribute('aria-busy', 'false');
+      return;
+    }
+    const add = button('Add care note', () => addCareNote(patient, visits), 'primary');
+    add.dataset.careForm = 'true';
+    toolbar.append(add);
+    const loading = el('p', t('Loading care record…'));
+    loading.setAttribute('role', 'status');
+    current.append(loading);
+    api('/care/chart/' + patient, token).then(({ notes }) => {
+      if (Number(picker.value) !== patient || !current.isConnected) return;
+      const noteRows = notes.map((note) => [
+        t(note.kind), el('p', note.demo ? t(note.body) : note.body, 'entered-text'),
+        note.encounter ? auditSubject(locale, 'Encounter #' + note.encounter) : null,
+        t(human(note.author)), textDate(note.created),
+      ]);
+      current.replaceChildren(
+        table('Care timeline', ['Note type', 'Note', 'Linked encounter', 'Role', 'Filed at'], noteRows),
+        encounterTable(visits, 'Encounter history'),
+      );
+    }).catch((error) => {
+      if (Number(picker.value) === patient && current.isConnected) current.textContent = localizedError(locale, error);
+    }).finally(() => {
+      if (Number(picker.value) === patient) current.setAttribute('aria-busy', 'false');
+    });
+  }
+  picker.addEventListener('change', show);
+  show();
+}
+
+function assignHandoff(encounter) {
+  const visits = session.operations.encounters.filter((item) => activeStates.includes(item.state));
+  if (!visits.length) {
+    setNotice('No active encounters are available.');
+    return;
+  }
+  const due = new Date(Date.now() + 60 * 60_000);
+  edit('Assign handoff', 'Assign', [
+    select('encounter', 'Linked encounter', visits.map((visit) => [visit.id, visit.name + ' · ' + t(visit.department)]), encounter),
+    field('text', 'title', 'Task title', null, null, 80),
+    field('textarea', 'details', 'Task details', null, null, 300),
+    select('assignee', 'Assigned to', session.dashboard.staff),
+    select('priority', 'Operational priority', session.care.handoffPriorities),
+    field('datetime-local', 'due', 'Due', null, localInput(due)),
+  ], (values) => mutate('/care/handoff', {
+    ...values, encounter: Number(values.encounter), due: new Date(values.due).toISOString(),
+  }, 'Handoff assigned.'));
+}
+
+function listFilter(label, values) {
+  const field = el('label', t(label));
+  const picker = el('select');
+  picker.append(...values.map(([value, display]) => new Option(t(display), value)));
+  field.append(picker);
+  return { field, picker };
+}
+
+function handoffQueue() {
+  const { handoffs } = session.care;
+  const active = handoffs.filter((item) => item.state !== 'done');
+  const overdue = (item) => item.state !== 'done' && Date.parse(item.due) < Date.now();
+  content.append(metrics([
+    ['Open', active.filter((item) => item.state === 'open').length],
+    ['Acknowledged', active.filter((item) => item.state === 'acknowledged').length],
+    ['Overdue', active.filter(overdue).length],
+    ['Done', handoffs.length - active.length],
+  ]));
+  const status = listFilter('Status', [
+    ['active', 'Active handoffs'], ['all', 'All handoffs'], ['late', 'Overdue'], ['done', 'Done'],
+  ]);
+  const assignee = listFilter('Assigned to', [
+    ['', 'All staff'], ...session.dashboard.staff.map((person) => [person, person]),
+  ]);
+  const filter = el('div', null, 'filter');
+  filter.append(status.field, assignee.field);
+  status.picker.value = careFilters.handoffState;
+  assignee.picker.value = careFilters.assignee;
+  const results = el('div');
+  function display() {
+    const state = status.picker.value;
+    careFilters.handoffState = state;
+    careFilters.assignee = assignee.picker.value;
+    const rows = handoffs.filter((item) => !assignee.picker.value || item.assignee === assignee.picker.value)
+      .filter((item) => state === 'all' || (state === 'active' && item.state !== 'done') ||
+        (state === 'late' && overdue(item)) || item.state === state).map((item) => {
+        const description = el('div', item.demo ? t(item.title) : item.title);
+        description.append(el('small', item.demo ? t(item.details) : item.details, 'entered-text'));
+        const update = (label, status, message) => quick(label, '/care/handoff-state', { id: item.id, state: status }, message);
+        const state = el('div', null, 'actions');
+        state.append(tag(item.state));
+        if (overdue(item)) state.append(tag('overdue'));
+        return [item.name, t(item.department), description, item.assignee, tag(item.priority), textDate(item.due), state,
+          actions(
+            item.state === 'open' && update('Acknowledge', 'acknowledged', 'Handoff acknowledged.'),
+            item.state === 'acknowledged' && update('Complete', 'done', 'Handoff completed.'),
+          )];
+      });
+    results.replaceChildren(table('Handoff worklist',
+      ['Patient', 'Department', 'Task', 'Assigned to', 'Priority', 'Due', 'Status', 'Actions'], rows));
+  }
+  status.picker.addEventListener('change', display);
+  assignee.picker.addEventListener('change', display);
+  content.append(filter, results);
+  display();
+}
+
+function createSupply() {
+  const { care, operations } = session;
+  edit('Add supply item', 'Add item', [
+    field('text', 'sku', 'Stock code', null, null, 24),
+    field('text', 'name', 'Supply name', null, null, 80),
+    select('category', 'Category', care.supplyCategories),
+    select('department', 'Department', operations.departments),
+    select('unit', 'Stock unit', care.units),
+    field('number', 'reorder', 'Reorder threshold', null, '0'),
+  ], (values) => mutate('/care/supply', { ...values, reorder: Number(values.reorder) }, 'Supply item added.'));
+}
+
+function stockChange(item, direction) {
+  const receive = direction === 'received';
+  const label = receive ? 'Receive stock' : 'Issue stock';
+  const fields = [
+    field('number', 'amount', 'Quantity', null, '1'),
+    field('text', 'reason', 'Movement reason', null, null, 140),
+  ];
+  if (!receive) {
+    const visits = session.operations.encounters.filter((visit) =>
+      visit.department === item.department && activeStates.includes(visit.state));
+    fields.push(select('encounter', 'Linked encounter', [['', t('Department use')], ...visits.map((visit) => [
+      visit.id, visit.name + ' · ' + visit.reference,
+    ])], ''));
+  }
+  edit(label, label, fields, (values) => mutate('/care/stock', {
+    id: item.id, direction, amount: Number(values.amount), reason: values.reason,
+    encounter: values.encounter ? Number(values.encounter) : null,
+  }, receive ? 'Stock received.' : 'Stock issued.'));
+}
+
+function supplies() {
+  const { care, operations } = session;
+  const lowStock = (item) => item.on_hand <= item.reorder_at;
+  content.append(metrics([
+    ['Supply items', care.supplies.length],
+    ['At reorder threshold', care.supplies.filter(lowStock).length],
+    ['Out of stock', care.supplies.filter((item) => item.on_hand === 0).length],
+    ['Recent movements', care.movements.length],
+  ]));
+  const department = listFilter('Department', [
+    ['', 'All departments'], ...operations.departments.map((name) => [name, name]),
+  ]);
+  const status = listFilter('Stock levels', [['', 'All stock levels'], ['low', 'At reorder threshold']]);
+  const search = el('input');
+  search.type = 'search';
+  const searchLabel = el('label', t('Search stock code or name'));
+  searchLabel.append(search);
+  const filter = el('div', null, 'filter');
+  filter.append(department.field, status.field, searchLabel);
+  department.picker.value = careFilters.department;
+  status.picker.value = careFilters.stockLevel;
+  search.value = careFilters.supplyQuery;
+  const result = el('div');
+  const display = () => {
+    careFilters.department = department.picker.value;
+    careFilters.stockLevel = status.picker.value;
+    careFilters.supplyQuery = search.value;
+    const query = search.value.trim().toLocaleLowerCase(locale);
+    const items = care.supplies.filter((item) => {
+      const name = item.demo ? t(item.name) : item.name;
+      return (!department.picker.value || item.department === department.picker.value) &&
+        (!status.picker.value || lowStock(item)) &&
+        (item.sku + ' ' + name + ' ' + item.name).toLocaleLowerCase(locale).includes(query);
+    });
+    const visible = new Set(items.map((item) => item.id));
+    result.replaceChildren(
+      table('Supply catalogue', ['Stock code', 'Supply name', 'Department', 'Category', 'On hand', 'Reorder threshold', 'Actions'],
+        items.map((item) => {
+          const balance = el('div', number.format(item.on_hand) + ' ' + t(item.unit));
+          if (lowStock(item)) balance.append(el('small', t('At reorder threshold')));
+          return [item.sku, item.demo ? t(item.name) : item.name, t(item.department), t(item.category), balance, item.reorder_at,
+            actions(button('Receive stock', () => stockChange(item, 'received')),
+              button('Issue stock', () => stockChange(item, 'issued')))];
+        })),
+      table('Recent movements', ['Stock code', 'Supply name', 'Movement', 'Quantity', 'Balance', 'Movement reason', 'Time'],
+        care.movements.filter((item) => visible.has(item.item)).map((item) =>
+          [item.sku, item.demo_item ? t(item.name) : item.name, tag(item.direction), item.amount, item.balance,
+            item.demo ? t(item.reason) : item.reason, textDate(item.created)])),
+    );
+  };
+  department.picker.addEventListener('change', display);
+  status.picker.addEventListener('change', display);
+  search.addEventListener('input', display);
+  content.append(filter, result);
+  display();
+}
+
 const views = {
   overview: ['Overview', 'Operations overview', 'Patient flow, bed capacity and department census.', overview],
   patients: ['Patients', 'Patient registry', 'Register patients and review encounter history.', patientDirectory],
+  records: ['Care records', 'Care records', 'Review encounter history and add notes to the patient timeline.', careRecords],
+  handoffs: ['Handoffs', 'Shift handoffs', 'Assign patient follow-up and track deadlines across shifts.', handoffQueue],
   appointments: ['Appointments', 'Appointments', 'Manage bookings, check-ins and simulated payments.', appointments],
   flow: ['Patient flow', 'Patient flow', 'Track arrivals, care, admissions and discharge.', flow],
   beds: ['Beds & wards', 'Beds & wards', 'Manage occupancy and bed turnaround.', wardMap],
   orders: ['Orders', 'Orders', 'Track laboratory, imaging and internal referral requests.', orders],
   roster: ['Staff roster', 'Staff roster', 'Review department coverage and manage staff shifts.', roster],
+  supplies: ['Supplies', 'Department supplies', 'Track stock levels, receipts and issues by department.', supplies],
   activity: ['Audit & reminders', 'Audit & reminders', 'Review recorded changes and simulated reminder delivery.', activity],
 };
 
@@ -503,6 +762,14 @@ function visibleViews() {
   const mode = session.dashboard.role;
   if (mode === 'client') return ['appointments'];
   return Object.keys(views).filter((name) => name !== 'activity' || mode === 'admin');
+}
+
+function switchView(name) {
+  if (pending) return;
+  view = name;
+  setNotice('');
+  render();
+  find('#navigation').querySelector('[aria-current]')?.focus();
 }
 
 function render() {
@@ -513,13 +780,7 @@ function render() {
   find('#view-description').textContent = t(description);
   const navigation = find('#navigation');
   navigation.replaceChildren(...visibleViews().map((name) => {
-    const item = button(views[name][0], () => {
-      if (pending) return;
-      view = name;
-      setNotice('');
-      render();
-      navigation.querySelector('[aria-current]')?.focus();
-    });
+    const item = button(views[name][0], () => switchView(name));
     if (name === view) item.setAttribute('aria-current', 'page');
     return item;
   }));
@@ -543,6 +804,8 @@ function render() {
   if (view === 'appointments') toolbar.append(button('New appointment', schedule, 'primary'));
   if (view === 'overview' || view === 'flow') toolbar.append(button('Check in patient', () => checkIn(), 'primary'));
   if (view === 'roster' && session.dashboard.role === 'admin') toolbar.append(button('Add shift', addShift, 'primary'));
+  if (view === 'handoffs') toolbar.append(button('Assign handoff', () => assignHandoff(), 'primary'));
+  if (view === 'supplies' && session.dashboard.role === 'admin') toolbar.append(button('Add supply item', createSupply, 'primary'));
   content.replaceChildren();
   body();
 }

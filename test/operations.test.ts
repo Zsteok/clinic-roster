@@ -115,3 +115,69 @@ test('shift conflicts, client booking check-in, and restart persistence', async 
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('care records, handoffs and stock movements enforce their workflows and tenant boundary', async (t) => {
+  const app = await fixture();
+  t.after(app.close);
+  const admin = await app.login('north-bay', 'admin');
+  const staff = await app.login('north-bay', 'staff');
+  const client = await app.login('north-bay', 'client');
+  const other = await app.login('harbour', 'admin');
+  const care = (action: string, token: string, data?: object) => app.request('/care' + action, token, data);
+  const { data: workspace } = await care('', staff);
+  const { data: clinical } = await app.request('/operations', staff);
+  const encounter = clinical.encounters.find((visit: { state: string; department: string }) =>
+    visit.state === 'in_care' && visit.department === 'Emergency');
+  assert.equal((await care('', client)).status, 403);
+  assert.equal((await care('/chart/' + encounter.patient, other)).status, 404);
+  assert.equal((await care('/chart/' + encounter.patient, client)).status, 403);
+  assert.equal(workspace.supplies.length, 12);
+  assert.equal(workspace.movements.length, 12);
+
+  const note = { patient: encounter.patient, encounter: encounter.id, kind: 'Care update', text: '  Test team note.  ' };
+  const mismatched = await care('/note', staff, { ...note, patient: clinical.patients.find((item: { id: number }) => item.id !== encounter.patient).id });
+  assert.equal(mismatched.status, 404);
+  assert.equal((await care('/note', staff, { ...note, kind: 'Discharge summary' })).status, 409);
+  const filed = await care('/note', staff, note);
+  assert.equal(filed.status, 200);
+  const chart = await care('/chart/' + encounter.patient, admin);
+  assert.equal(chart.data.notes[0].body, 'Test team note.');
+  assert.equal(chart.data.notes[0].encounter, encounter.id);
+
+  const handoff = {
+    encounter: encounter.id, assignee: 'Avery Morgan', title: 'Confirm pickup',
+    details: 'Contact the demo transport desk.', priority: 'Urgent', due: '2099-06-01T10:00:00Z',
+  };
+  assert.equal((await care('/handoff', other, handoff)).status, 404);
+  const task = await care('/handoff', staff, handoff);
+  assert.equal(task.status, 200);
+  const update = (state: string) => care('/handoff-state', staff, { id: task.data.id, state });
+  assert.equal((await update('done')).status, 409);
+  assert.equal((await update('acknowledged')).status, 200);
+  assert.equal((await update('acknowledged')).status, 409);
+  assert.equal((await update('done')).status, 200);
+
+  const supply = {
+    sku: 'TEST-101', name: 'Test supplies', department: 'Emergency',
+    category: 'Ward supplies', unit: 'Boxes', reorder: 2,
+  };
+  assert.equal((await care('/supply', staff, supply)).status, 403);
+  const stock = await care('/supply', admin, supply);
+  assert.equal(stock.status, 200);
+  assert.equal((await care('/supply', admin, supply)).status, 409);
+  const item = { id: stock.data.id, reason: 'Stock movement test' };
+  assert.equal((await care('/stock', other, { ...item, direction: 'received', amount: 8 })).status, 404);
+  assert.equal((await care('/stock', staff, { ...item, direction: 'received', amount: 8 })).data.balance, 8);
+  const requests = await Promise.all(
+    Array.from({ length: 2 }, () => care('/stock', staff, { ...item, direction: 'issued', amount: 5, encounter: encounter.id })),
+  );
+  assert.deepEqual(requests.map((result) => result.status).sort(), [200, 409]);
+  const final = await care('', staff);
+  assert.equal(final.data.supplies.find((entry: { id: number }) => entry.id === stock.data.id).on_hand, 3);
+  const movements = final.data.movements.filter((entry: { item: number }) => entry.item === stock.data.id);
+  assert.deepEqual(movements.map((entry: { balance: number }) => entry.balance), [3, 8]);
+  const audit = (await app.request('/operations', admin)).data.audit;
+  assert.ok(audit.some((entry: { action: string }) => entry.action === 'Completed handoff'));
+  assert.ok(audit.some((entry: { action: string }) => entry.action === 'Issued stock'));
+  assert.ok(audit.every((entry: { subject: string }) => !entry.subject.includes(note.text.trim())));
+});

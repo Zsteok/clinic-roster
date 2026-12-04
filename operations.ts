@@ -20,21 +20,21 @@ const wards = ['Acute medicine', 'Cardiology', 'Surgical recovery'];
 const priorities = ['Routine', 'Urgent', 'Priority'] as const;
 const orderTypes = ['Laboratory', 'Imaging', 'Internal referral'] as const;
 
-function required(value: unknown, field: string, max = 80) {
+export function required(value: unknown, field: string, max = 80) {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > max) {
     throw new RequestError(400, `Enter a valid ${field} (up to ${max} characters).`);
   }
   return value.trim();
 }
 
-function choice<T extends string>(value: unknown, options: readonly T[], field: string): T {
+export function choice<T extends string>(value: unknown, options: readonly T[], field: string): T {
   if (typeof value !== 'string' || !options.some((option) => option === value)) {
     throw new RequestError(400, `Choose a valid ${field}.`);
   }
   return value as T;
 }
 
-function positiveId(value: unknown) {
+export function positiveId(value: unknown) {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
     throw new RequestError(400, 'Choose a valid record.');
   }

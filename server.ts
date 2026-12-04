@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { hospitalOperations, RequestError } from './operations.ts';
 import type { Session } from './operations.ts';
+import { careServices } from './care-services.ts';
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const roles = ['admin', 'staff', 'client'] as const;
@@ -111,6 +112,7 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
   });
 
   const operations = hospitalOperations(db, clinics, transaction);
+  const care = careServices(db, clinics, transaction, operations.log);
   const sessions = new Map<string, Session>();
   const deliver = db.prepare("UPDATE reminder SET state='sent' WHERE state='queued' AND due<=?");
   const worker = setInterval(() => {
@@ -153,6 +155,20 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
       const session = sessions.get(request.headers.authorization?.replace(/^Bearer /, '') ?? '');
       if (!session || session.expires <= Date.now()) throw new RequestError(401, 'Select a demo role to continue.');
       const { clinic, role } = session;
+      if (path === '/api/care' && request.method === 'GET') {
+        json(response, 200, care.snapshot(session));
+        return;
+      }
+      const chart = /^\/api\/care\/chart\/(\d+)$/.exec(path);
+      if (chart && request.method === 'GET') {
+        json(response, 200, care.chart(session, Number(chart[1])));
+        return;
+      }
+      const careAction = /^\/api\/care\/([a-z-]+)$/.exec(path);
+      if (careAction && request.method === 'POST') {
+        json(response, 200, care.command(session, careAction[1], await readBody(request)));
+        return;
+      }
       if (path === '/api/operations' && request.method === 'GET') {
         json(response, 200, operations.snapshot(session));
         return;
