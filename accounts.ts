@@ -39,6 +39,14 @@ function phoneNumber(value: unknown) {
   return phone;
 }
 
+function registrationName(body: Record<string, unknown>) {
+  if (body.firstName === undefined && body.lastName === undefined) return required(body.name, 'full name');
+  const first = required(body.firstName, 'first name');
+  const last = body.lastName === undefined || (typeof body.lastName === 'string' && !body.lastName.trim())
+    ? '' : required(body.lastName, 'last name');
+  return required([first, last].filter(Boolean).join(' '), 'full name');
+}
+
 function passwordText(value: unknown) {
   if (typeof value !== 'string' || value.length < 10 || value.length > 128) {
     throw new RequestError(400, 'Use a password of 10 to 128 characters.');
@@ -172,7 +180,7 @@ export function accounts(db: DatabaseSync, clinicIds: string[], operatorKey: str
         const autofillCode = existing ? undefined : await issue(scope, 'email', email, localRequest);
         return { data: { ok: true, autofillCode } };
       }
-      const name = required(body.name, 'full name');
+      const name = registrationName(body);
       const role = choice(body.role, ['client', 'staff'], 'account type');
       const password = passwordText(body.password);
       consume(scope, body.code);

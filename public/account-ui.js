@@ -52,6 +52,23 @@ export function createAccountUI(ui) {
     return labeled(label, control);
   }
 
+  function nameFields() {
+    const group = el('fieldset', null, 'account-name-fields');
+    const row = el('div', null, 'account-name-row');
+    for (const [name, label, prefix, autocomplete] of [
+      ['firstName', 'First name', 'F', 'given-name'],
+      ['lastName', 'Last name', 'L', 'family-name'],
+    ]) {
+      const control = el('input');
+      Object.assign(control, { name, type: 'text', autoComplete: autocomplete, maxLength: 80,
+        placeholder: prefix + ' · ' + t(label), required: name === 'firstName' });
+      control.setAttribute('aria-label', t(label));
+      row.append(control);
+    }
+    group.append(el('legend', t('Full name')), row);
+    return group;
+  }
+
   function options(name, label, choices, selected) {
     const picker = el('select');
     picker.name = name;
@@ -168,7 +185,7 @@ export function createAccountUI(ui) {
               const registration = content.querySelector('.account-form');
               showRequestedCode(registration, result, { clinic: chosen, email: destination });
               status(t('This email has no account at this hospital. Complete registration to sign in.'));
-              registration.elements.namedItem('name')?.focus();
+              registration.elements.namedItem('firstName')?.focus();
               return;
             }
             showRequestedCode(form, result, requested);
@@ -193,7 +210,7 @@ export function createAccountUI(ui) {
         });
       });
       form.append(options('role', 'Account type', [['client', t('Patient account')], ['staff', t('Hospital staff account')]]),
-        input('name', 'Full name', 'text', { autoComplete: 'name', maxLength: 80 }), email, actions(requestCode), sendHint('email'),
+        nameFields(), email, actions(requestCode), sendHint('email'),
         codeField(), input('password', 'Password', 'password', { autoComplete: 'new-password', minLength: 10, maxLength: 128 }));
       for (const name of ['clinic', 'email']) {
         form.elements.namedItem(name).addEventListener('input', () => {

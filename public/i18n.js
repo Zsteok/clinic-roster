@@ -46,6 +46,8 @@ const catalog = Object.freeze({
   "Key figures": ["主要指標","主要指標","Kennzahlen","Indicateurs clés","Indicadores clave"],
   "Register patient": ["登記病人","患者を登録","Patient registrieren","Inscrire un patient","Registrar paciente"],
   "Register": ["登記","登録","Registrieren","Inscrire","Registrar"],
+  "First name": ["名字","名","Vorname","Prénom","Nombre"],
+  "Last name": ["姓氏","姓","Nachname","Nom","Apellido"],
   "Full name": ["姓名","氏名","Vollständiger Name","Nom complet","Nombre completo"],
   "Register and check in": ["登記與報到","登録と受付","Registrieren und anmelden","Inscription et arrivée","Registro y llegada"],
   "Check in patient": ["病人報到","患者を受け付ける","Patient anmelden","Enregistrer l’arrivée","Registrar llegada"],

@@ -187,7 +187,7 @@ test('offline email verification fills locally without creating a code file', as
   assert.match(sent.data.autofillCode, /^\d{6}$/);
   assert.equal((await post('/login-code', { ...identity, code: sent.data.autofillCode })).status, 400);
   assert.equal((await post('/register', {
-    clinic, email, password, role: 'client', name: 'Offline example', code: sent.data.autofillCode,
+    clinic, email, password, role: 'client', firstName: ' Offline ', lastName: ' example ', code: sent.data.autofillCode,
   })).status, 200);
 
   const proxy = await post('/send-registration', { clinic, email: 'forwarded@example.test' }, true);
@@ -198,7 +198,9 @@ test('offline email verification fills locally without creating a code file', as
   const signInCode = await post('/send-login-code', identity);
   assert.equal(signInCode.data.registrationRequired, undefined);
   assert.match(signInCode.data.autofillCode, /^\d{6}$/);
-  assert.equal((await post('/login-code', { ...identity, code: signInCode.data.autofillCode })).status, 200);
+  const signedIn = await post('/login-code', { ...identity, code: signInCode.data.autofillCode });
+  assert.equal(signedIn.status, 200);
+  assert.equal(signedIn.data.account.name, 'Offline example');
   assert.equal((await post('/login-code', { ...identity, code: signInCode.data.autofillCode })).status, 400);
 
   const passwordStep = await post('/login', { ...identity, password });
