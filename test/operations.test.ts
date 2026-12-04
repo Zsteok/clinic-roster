@@ -181,3 +181,76 @@ test('care records, handoffs and stock movements enforce their workflows and ten
   assert.ok(audit.some((entry: { action: string }) => entry.action === 'Issued stock'));
   assert.ok(audit.every((entry: { subject: string }) => !entry.subject.includes(note.text.trim())));
 });
+
+test('patient portal workflow joins preparation, messages, scheduling and expiring document access', async (t) => {
+  const app = await fixture();
+  t.after(app.close);
+  const staff = await app.login('north-bay', 'staff');
+  const client = await app.login('north-bay', 'client');
+  const other = await app.login('harbour', 'staff');
+  const request = (path: string, token?: string, data?: object) => app.request('/portal' + path, token, data);
+  const initial = (await request('', client)).data;
+  assert.equal(initial.unread, 2);
+  assert.equal((await request('/read-notifications', client, {})).status, 200);
+  assert.equal((await request('', client)).data.unread, 0);
+
+  const from = '2099-09-07T10:00:00Z';
+  const created = await app.request('/appointments', client, { staff: 'Avery Morgan', starts: from, minutes: 30 });
+  const appointment = created.data.id;
+  const prepared = await request('/intake', client, { appointment, assistance: 'Interpreter', details: '' });
+  assert.equal(prepared.status, 200);
+  assert.equal((await request('/intake-review', other, { id: appointment })).status, 404);
+  assert.equal((await request('/intake-review', staff, { id: appointment })).status, 200);
+  assert.equal((await request('', client)).data.intake[0].status, 'reviewed');
+
+  const fields = { kind: 'Earlier appointment', department: 'Outpatients', subject: 'Earlier visit', appointment, text: 'Please look for a new slot.' };
+  const made = await request('/request', client, fields);
+  const id = made.data.id;
+  assert.equal(made.status, 200);
+  assert.equal((await request('/request', client, fields)).status, 409);
+  assert.equal((await request('/case/' + id, other)).status, 404);
+  assert.equal((await request('/reply', staff, { id, text: 'We found an opening.' })).status, 200);
+  const proposed = '2099-09-06T10:00:00Z';
+  assert.equal((await request('/offer', client, { id, start: proposed })).status, 403);
+  assert.equal((await request('/offer', staff, { id, start: proposed })).status, 200);
+  const collision = await app.request('/appointments', staff, {
+    staff: 'Avery Morgan', client: 'Conflicting patient', starts: proposed, minutes: 30,
+  });
+  assert.equal(collision.status, 201);
+  assert.equal((await request('/offer-response', client, { id, response: 'accept' })).status, 409);
+  const current = () => app.request('/dashboard', client);
+  const start = async () => (await current()).data.appointments.find((item: { id: number }) => item.id === appointment).starts;
+  assert.equal(await start(), new Date(from).toISOString());
+  assert.equal((await app.request('/appointments/' + collision.data.id + '/cancel', staff, {})).status, 200);
+  assert.equal((await request('/offer-response', client, { id, response: 'accept' })).status, 200);
+  assert.equal((await request('/offer-response', client, { id, response: 'accept' })).status, 409);
+  assert.equal(await start(), new Date(proposed).toISOString());
+  assert.equal((await request('/case/' + id, client)).data.row.status, 'resolved');
+
+  const directory = (await app.request('/operations', staff)).data.patients;
+  const demo = directory.find((patient: { reference: string }) => patient.reference === 'MRN-00001').id;
+  const unrelated = directory.find((patient: { reference: string }) => patient.reference === 'MRN-00002').id;
+  const draft = { patient: demo, title: 'Test visit document', kind: 'Visit summary', text: 'Demo-only handout.' };
+  assert.equal((await request('/document', client, draft)).status, 403);
+  const document = (await request('/document', staff, draft)).data.id;
+  const link = '/document/' + document;
+  const privateFile = (await request('/document', staff, { ...draft, patient: unrelated })).data.id;
+  assert.equal((await request('/document-status', staff, { id: privateFile, status: 'shared' })).status, 200);
+  assert.equal((await request('/document/' + privateFile, client)).status, 404);
+  assert.equal((await request(link, client)).status, 404);
+  assert.equal((await request('/document-status', staff, { id: document, status: 'shared' })).status, 200);
+  assert.equal((await request(link, client)).data.body, draft.text);
+  const grant = await request('/share-document', client, { id: document });
+  assert.equal(grant.status, 200);
+  const open = (token: string) => app.request('/portal-share', undefined, { token });
+  const shared = await open(grant.data.token);
+  assert.deepEqual(Object.keys(shared.data).sort(), ['body', 'demo', 'kind', 'title']);
+  const events = (await request('', client)).data.events;
+  assert.ok(events.some((item: { action: string }) => item.action === 'Viewed shared document'));
+  assert.equal((await request('/revoke-share', client, { id: grant.data.id })).status, 200);
+  assert.equal((await open(grant.data.token)).status, 404);
+  const anotherGrant = (await request('/share-document', client, { id: document })).data;
+  assert.equal((await request('/document-status', staff, { id: document, status: 'revoked' })).status, 200);
+  assert.equal((await request(link, client)).status, 404);
+  assert.equal((await open(anotherGrant.token)).status, 404);
+});

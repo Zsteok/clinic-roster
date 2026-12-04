@@ -1,4 +1,5 @@
 import { languages, translate, localizedError, auditSubject } from './i18n.js';
+import { createPortalViews } from './portal-ui.js';
 
 const find = (selector) => document.querySelector(selector);
 const content = find('#content');
@@ -35,9 +36,10 @@ function applyLanguage() {
   languagePicker.value = locale;
   find('#notice').textContent = notice();
   if (session) render();
+  else if (guestDocument) portalUI.guest(guestDocument);
   else {
     document.title = 'Clinic Roster · ' + t('Hospital operations');
-    find('#view-title').textContent = t('Operations overview');
+    find('#view-title').textContent = t(shareToken ? 'Shared document' : 'Operations overview');
   }
 }
 const textDate = (value) => date.format(new Date(value));
@@ -45,6 +47,8 @@ const activeStates = ['waiting', 'in_care', 'admitted'];
 let session = null;
 let view = 'overview';
 let selectedPatient;
+const shareToken = new URLSearchParams(location.hash.slice(1)).get('share');
+let guestDocument;
 const careFilters = { handoffState: 'active', assignee: '', department: '', stockLevel: '', supplyQuery: '' };
 let pending = false;
 let submitForm;
@@ -152,12 +156,13 @@ function setNotice(message, appendRefresh = false) {
 }
 
 async function load(token, mode) {
-  const [dashboard, operations, care] = await Promise.all([
+  const [dashboard, operations, care, portal] = await Promise.all([
     api('/dashboard', token),
     mode === 'client' ? null : api('/operations', token),
     mode === 'client' ? null : api('/care', token),
+    api('/portal', token),
   ]);
-  return { dashboard, operations, care, token };
+  return { dashboard, operations, care, portal, token };
 }
 
 async function start() {
@@ -171,7 +176,7 @@ async function start() {
     session = await load(token, mode);
     selectedPatient = undefined;
     Object.assign(careFilters, { handoffState: 'active', assignee: '', department: '', stockLevel: '', supplyQuery: '' });
-    if (!visibleViews().includes(view)) view = mode === 'client' ? 'appointments' : 'overview';
+    if (!visibleViews().includes(view)) view = mode === 'client' ? 'portal' : 'overview';
     render();
   } catch (error) {
     session = null;
@@ -191,7 +196,7 @@ async function mutate(path, payload, message) {
   busy(true);
   setNotice('');
   try {
-    await api(path, previous.token, payload);
+    const result = await api(path, previous.token, payload);
     if (dialog.open) dialog.close();
     try {
       session = await load(previous.token, previous.dashboard.role);
@@ -200,6 +205,7 @@ async function mutate(path, payload, message) {
     } catch {
       setNotice(message, true);
     }
+    return result;
   } finally {
     busy(false);
   }
@@ -219,7 +225,7 @@ function select(name, label, choices, value) {
   return field('select', name, label,
     choices.map((item) => {
       if (Array.isArray(item)) return item;
-      return [item, ['department', 'priority', 'kind', 'category', 'unit'].includes(name) ? t(item) : item];
+      return [item, ['department', 'priority', 'kind', 'category', 'unit', 'assistance'].includes(name) ? t(item) : item];
     }), value);
 }
 
@@ -233,14 +239,14 @@ function edit(title, label, definition, onSubmit) {
   find('#save').textContent = t(label);
   find('#edit-error').textContent = '';
   submitForm = onSubmit;
-  const fields = definition.map(({ type, name, label, options, value, maxLength }) => {
+  const fields = definition.map(({ type, name, label, options, value, maxLength, optional }) => {
     const wrapper = el('div', null, 'field');
     const caption = el('label', t(label));
     caption.htmlFor = 'field-' + name;
     const input = el(['select', 'textarea'].includes(type) ? type : 'input');
     input.name = name;
     input.id = caption.htmlFor;
-    input.required = !options?.some(([key]) => key === '');
+    input.required = !optional && !options?.some(([key]) => key === '');
     if (type === 'select') input.append(...options.map(([key, text]) => new Option(text, key)));
     else {
       if (input instanceof HTMLInputElement) input.type = type;
@@ -412,6 +418,7 @@ function appointments() {
       return [item.client, item.staff, textDate(item.starts), tag(item.checked_in ? 'checked_in' : item.status), tag(item.payment),
         actions(
           operations && booked && !item.checked_in && button('Check in', () => checkIn(item.id, item.client)),
+          booked && button('Add to calendar', () => portalUI.downloadCalendar(item)),
           booked && item.payment === 'unpaid' && quick('Demo pay', appointment + 'pay', {}, 'Demo payment recorded.'),
           dashboard.role === 'admin' && item.payment === 'paid' && quick('Refund', appointment + 'refund', {}, 'Demo refund recorded.'),
           booked && !item.checked_in && item.payment !== 'paid' && quick('Cancel', appointment + 'cancel', {}, 'Appointment cancelled.'),
@@ -744,12 +751,23 @@ function supplies() {
   display();
 }
 
+const portalUI = createPortalViews({
+  el, t, button, quick, actions, table, metrics, tag, field, select, edit, content, toolbar,
+  api, mutate, setNotice, human, localInput, textDate, auditSubject,
+  session: () => session,
+  scope: () => clinic.value + ':' + session.dashboard.role,
+});
+
 const views = {
   overview: ['Overview', 'Operations overview', 'Patient flow, bed capacity and department census.', overview],
   patients: ['Patients', 'Patient registry', 'Register patients and review encounter history.', patientDirectory],
   records: ['Care records', 'Care records', 'Review encounter history and add notes to the patient timeline.', careRecords],
   handoffs: ['Handoffs', 'Shift handoffs', 'Assign patient follow-up and track deadlines across shifts.', handoffQueue],
   appointments: ['Appointments', 'Appointments', 'Manage bookings, check-ins and simulated payments.', appointments],
+  portal: ['Patient portal', 'Patient portal', 'Manage your visits, requests and shared records.', portalUI.home],
+  requests: ['Service requests', 'Service requests', 'Follow requests, referrals and messages with the hospital team.', portalUI.requests],
+  documents: ['Documents', 'Patient documents', 'Review documents made available through the portal.', portalUI.documents],
+  preparation: ['Visit preparation', 'Visit preparation', 'Complete arrival information and coordinate accessibility needs.', portalUI.preparation],
   flow: ['Patient flow', 'Patient flow', 'Track arrivals, care, admissions and discharge.', flow],
   beds: ['Beds & wards', 'Beds & wards', 'Manage occupancy and bed turnaround.', wardMap],
   orders: ['Orders', 'Orders', 'Track laboratory, imaging and internal referral requests.', orders],
@@ -760,8 +778,8 @@ const views = {
 
 function visibleViews() {
   const mode = session.dashboard.role;
-  if (mode === 'client') return ['appointments'];
-  return Object.keys(views).filter((name) => name !== 'activity' || mode === 'admin');
+  if (mode === 'client') return ['portal', 'appointments', 'preparation', 'requests', 'documents'];
+  return Object.keys(views).filter((name) => name !== 'portal' && (name !== 'activity' || mode === 'admin'));
 }
 
 function switchView(name) {
@@ -849,8 +867,16 @@ applyLanguage();
 clinic.addEventListener('change', start);
 role.addEventListener('change', start);
 try {
-  clinic.replaceChildren(...(await api('/clinics')).map(({ id, name }) => new Option(name, id)));
-  await start();
+  if (shareToken) {
+    find('.context').hidden = true;
+    guestDocument = await api('/portal-share', null, { token: shareToken });
+    portalUI.guest(guestDocument);
+    content.setAttribute('aria-busy', 'false');
+  } else {
+    clinic.replaceChildren(...(await api('/clinics')).map(({ id, name }) => new Option(name, id)));
+    await start();
+  }
 } catch (error) {
+  content.setAttribute('aria-busy', 'false');
   setNotice(error);
 }

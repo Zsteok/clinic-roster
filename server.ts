@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { hospitalOperations, RequestError } from './operations.ts';
 import type { Session } from './operations.ts';
 import { careServices } from './care-services.ts';
+import { patientPortal } from './patient-portal.ts';
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const roles = ['admin', 'staff', 'client'] as const;
@@ -23,6 +24,7 @@ const clinics: Record<string, { name: string; staff: string[] }> = {
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/portal-ui.js', ['portal-ui.js', 'text/javascript; charset=utf-8']],
   ['/i18n.js', ['i18n.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
 ]);
@@ -113,6 +115,25 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
 
   const operations = hospitalOperations(db, clinics, transaction);
   const care = careServices(db, clinics, transaction, operations.log);
+
+  function ensureAvailable(clinic: string, staff: string, client: string, start: string, end: string, id: number | null = null) {
+    const overlap = db.prepare(`SELECT id FROM appointment WHERE clinic=? AND status='booked'
+      AND id IS NOT ? AND (staff=? OR client=?) AND starts<? AND ends>?`).get(clinic, id, staff, client, end, start);
+    if (overlap) throw new RequestError(409, 'This time overlaps an existing appointment for the staff member or client.');
+  }
+
+  function moveBooking(session: Session, id: number, start: string, end: string) {
+    const appointment = db.prepare('SELECT staff,client FROM appointment WHERE clinic=? AND id=?')
+      .get(session.clinic, id) as Pick<Appointment, 'staff' | 'client'> | undefined;
+    if (!appointment) throw new RequestError(404, 'Appointment unavailable.');
+    ensureAvailable(session.clinic, appointment.staff, appointment.client, start, end, id);
+    db.prepare('UPDATE appointment SET starts=?,ends=? WHERE clinic=? AND id=?').run(start, end, session.clinic, id);
+    db.prepare(`INSERT INTO reminder(appointment,due) VALUES(?,?)
+      ON CONFLICT(appointment) DO UPDATE SET due=excluded.due,state='queued'`)
+      .run(id, new Date(Date.parse(start) - 86_400_000).toISOString());
+  }
+
+  const portal = patientPortal(db, Object.keys(clinics), transaction, operations.log, moveBooking, ensureAvailable);
   const sessions = new Map<string, Session>();
   const deliver = db.prepare("UPDATE reminder SET state='sent' WHERE state='queued' AND due<=?");
   const worker = setInterval(() => {
@@ -151,10 +172,29 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
         json(response, 200, { token });
         return;
       }
+      if (path === '/api/portal-share' && request.method === 'POST') {
+        const { token } = await readBody(request);
+        json(response, 200, portal.sharedDocument(token));
+        return;
+      }
       if (!path.startsWith('/api/')) throw new RequestError(404, 'Page unavailable.');
       const session = sessions.get(request.headers.authorization?.replace(/^Bearer /, '') ?? '');
       if (!session || session.expires <= Date.now()) throw new RequestError(401, 'Select a demo role to continue.');
       const { clinic, role } = session;
+      if (path === '/api/portal' && request.method === 'GET') {
+        json(response, 200, portal.snapshot(session));
+        return;
+      }
+      const portalDetail = /^\/api\/portal\/(case|document)\/(\d+)$/.exec(path);
+      if (portalDetail && request.method === 'GET') {
+        json(response, 200, portal.detail(session, portalDetail[1], Number(portalDetail[2])));
+        return;
+      }
+      const portalAction = /^\/api\/portal\/([a-z-]+)$/.exec(path);
+      if (portalAction && request.method === 'POST') {
+        json(response, 200, portal.command(session, portalAction[1], await readBody(request)));
+        return;
+      }
       if (path === '/api/care' && request.method === 'GET') {
         json(response, 200, care.snapshot(session));
         return;
@@ -198,10 +238,7 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
         if (!name || name.length > 80) throw new RequestError(400, 'Enter a client name up to 80 characters.');
         const [start, end] = bookingWindow(starts, minutes);
         const id = transaction(() => {
-          const overlap = db.prepare(`SELECT id FROM appointment
-            WHERE clinic=? AND status='booked' AND (staff=? OR client=?) AND starts<? AND ends>?`)
-            .get(clinic, staff, name, end, start);
-          if (overlap) throw new RequestError(409, 'This time overlaps an existing appointment for the staff member or client.');
+          ensureAvailable(clinic, staff, name, start, end);
           const result = insert.run(clinic, staff, name, start, end);
           enqueue.run(result.lastInsertRowid, new Date(Date.parse(start) - 86_400_000).toISOString());
           operations.log(session, 'Booked appointment', 'Appointment #' + result.lastInsertRowid);
