@@ -5,16 +5,18 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { hospitalOperations, RequestError } from './operations.ts';
+import type { Session } from './operations.ts';
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const roles = ['admin', 'staff', 'client'] as const;
-type Role = typeof roles[number];
-type Session = { clinic: string; role: Role; expires: number };
+
+
 type Appointment = { id: number; starts: string; ends: string; staff: string; client: string; status: string; payment: string };
 
 const clinics: Record<string, { name: string; staff: string[] }> = {
-  'north-bay': { name: 'North Bay Family Clinic', staff: ['Avery Morgan', 'Jordan Park'] },
-  'harbour': { name: 'Harbour Community Care', staff: ['Sam Wilson', 'Taylor Singh'] },
+  'north-bay': { name: 'North Bay General Hospital', staff: ['Avery Morgan', 'Jordan Park', 'Cameron Lewis', 'Devon Mills', 'Blair Rivera', 'Morgan Bell'] },
+  'harbour': { name: 'Harbour Teaching Hospital', staff: ['Sam Wilson', 'Taylor Singh', 'Erin Cook', 'Reese Foster', 'Charlie Young', 'Ellis Gray'] },
 };
 
 const assets = new Map([
@@ -23,13 +25,6 @@ const assets = new Map([
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
 ]);
 
-class RequestError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
 
 export function bookingWindow(starts: unknown, minutes: unknown) {
   if (typeof starts !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{3})?)?Z$/.test(starts) ||
@@ -67,6 +62,7 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
   if (databasePath !== ':memory:') mkdirSync(dirname(databasePath), { recursive: true });
   const db = new DatabaseSync(databasePath);
   db.exec(`
+    PRAGMA foreign_keys = ON;
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 3000;
     CREATE TABLE IF NOT EXISTS appointment (
@@ -113,6 +109,7 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
     }
   });
 
+  const operations = hospitalOperations(db, clinics, transaction);
   const sessions = new Map<string, Session>();
   const deliver = db.prepare("UPDATE reminder SET state='sent' WHERE state='queued' AND due<=?");
   const worker = setInterval(() => {
@@ -155,6 +152,15 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
       const session = sessions.get(request.headers.authorization?.replace(/^Bearer /, '') ?? '');
       if (!session || session.expires <= Date.now()) throw new RequestError(401, 'Select a demo role to continue.');
       const { clinic, role } = session;
+      if (path === '/api/operations' && request.method === 'GET') {
+        json(response, 200, operations.snapshot(session));
+        return;
+      }
+      const command = /^\/api\/operations\/([a-z-]+)$/.exec(path);
+      if (command && request.method === 'POST') {
+        json(response, 200, operations.command(session, command[1], await readBody(request)));
+        return;
+      }
       if (path === '/api/dashboard' && request.method === 'GET') {
         const appointments = role === 'client'
           ? db.prepare('SELECT * FROM appointment WHERE clinic=? AND client=? ORDER BY starts').all(clinic, 'Demo Client')
@@ -162,7 +168,10 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
         const reminders = role === 'admin'
           ? db.prepare('SELECT r.*, a.client FROM reminder r JOIN appointment a ON a.id=r.appointment WHERE a.clinic=? ORDER BY r.due').all(clinic)
           : [];
-        json(response, 200, { ...clinics[clinic], role, appointments, reminders });
+        const bookingRows = appointments.map((appointment) => ({
+          ...appointment, checked_in: operations.appointmentCheckedIn(clinic, String(appointment.id)),
+        }));
+        json(response, 200, { ...clinics[clinic], role, appointments: bookingRows, reminders });
         return;
       }
       if (path === '/api/appointments' && request.method === 'POST') {
@@ -178,6 +187,7 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
           if (overlap) throw new RequestError(409, 'This time overlaps an existing appointment for the staff member or client.');
           const result = insert.run(clinic, staff, name, start, end);
           enqueue.run(result.lastInsertRowid, new Date(Date.parse(start) - 86_400_000).toISOString());
+          operations.log(session, 'Booked appointment', 'Appointment #' + result.lastInsertRowid);
           return Number(result.lastInsertRowid);
         });
         json(response, 201, { id });
@@ -192,6 +202,9 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
           if (!appointment || (role === 'client' && appointment.client !== 'Demo Client')) {
             throw new RequestError(404, 'Appointment unavailable.');
           }
+          if (operation === 'cancel' && operations.appointmentCheckedIn(clinic, id)) {
+            throw new RequestError(409, 'This booking already has a hospital encounter.');
+          }
           if (operation === 'refund' && role !== 'admin') throw new RequestError(403, 'Only clinic administrators can issue refunds.');
           if (operation === 'pay' && appointment.status === 'booked' && appointment.payment === 'unpaid') {
             db.prepare("UPDATE appointment SET payment='paid' WHERE id=?").run(id);
@@ -203,6 +216,8 @@ export function createClinicServer(databasePath = resolve(directory, 'data', 'cl
           } else {
             throw new RequestError(409, 'This action is unavailable for the appointment. Refund paid bookings before cancelling.');
           }
+          const audit = { pay: 'Recorded demo payment', refund: 'Recorded demo refund', cancel: 'Cancelled appointment' };
+          operations.log(session, audit[operation], 'Appointment #' + id);
         });
         json(response, 200, { ok: true });
         return;

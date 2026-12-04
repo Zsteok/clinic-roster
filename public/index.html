@@ -3,40 +3,38 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Clinic Roster</title>
+  <title>Clinic Roster · Hospital Operations</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header>
-    <div class="brand"><span class="mark" aria-hidden="true">+</span> Clinic Roster</div>
-    <div class="selectors">
-      <label>Clinic <select id="clinic"></select></label>
+  <header class="masthead">
+    <div class="identity"><span class="wordmark" aria-hidden="true">+</span><div>Clinic Roster<small>HOSPITAL OPERATIONS</small></div></div>
+    <div class="context">
+      <label>Hospital <select id="clinic"></select></label>
       <label>Demo role <select id="role"><option value="admin">Administrator</option><option value="staff">Staff</option><option value="client">Client</option></select></label>
     </div>
   </header>
-  <main>
-    <section class="intro"><div><p class="eyebrow">APPOINTMENT MANAGEMENT</p><h1 id="title">Clinic dashboard</h1><p id="description">Loading demo workspace…</p></div><button id="new" type="button" disabled>+ New appointment</button></section>
-    <section id="stats" class="stats" aria-label="Appointment statistics"></section>
-    <section class="panel">
-      <div class="panel-head"><h2>Appointments</h2><span id="timezone"></span></div>
-      <div class="table-wrap"><table><thead><tr><th scope="col">Client</th><th scope="col">Staff member</th><th scope="col">Date and time</th><th scope="col">Status</th><th scope="col">Payment</th><th scope="col">Actions</th></tr></thead><tbody id="appointments"></tbody></table></div>
-    </section>
-    <section class="panel" id="outbox" hidden>
-      <div class="panel-head"><div><h2>Reminder outbox</h2><p>Simulated email delivery</p></div><button id="refresh" type="button" class="secondary">Refresh</button></div>
-      <ul id="reminders"></ul>
-    </section>
-    <p id="notice" role="status"></p>
-  </main>
-  <dialog id="booking">
-    <form id="booking-form">
-      <h2>New appointment</h2>
-      <label id="client-label">Client name <input name="client" maxlength="80" required></label>
-      <label>Staff member <select id="staff" name="staff" required></select></label>
-      <label>Start time <input name="starts" type="datetime-local" required></label>
-      <label>Duration <select name="minutes"><option value="15">15 minutes</option><option value="30" selected>30 minutes</option><option value="45">45 minutes</option><option value="60">60 minutes</option></select></label>
-      <p id="booking-error" role="alert"></p>
-      <div class="dialog-actions"><button id="close" type="button" class="secondary">Close</button><button type="submit">Book appointment</button></div>
+  <div class="workspace">
+    <aside class="sidebar">
+      <nav id="navigation" aria-label="Workspace"></nav>
+      <p class="offline"><span aria-hidden="true"></span>Offline demo</p>
+    </aside>
+    <main id="main">
+      <header class="view-header">
+        <div><p class="overline" id="hospital-name"></p><h1 id="view-title">Operations overview</h1><p class="subtitle" id="view-description"></p></div>
+        <div class="toolbar" id="toolbar"></div>
+      </header>
+      <p id="notice" role="status"></p>
+      <div id="content" aria-busy="true"></div>
+    </main>
+  </div>
+  <dialog id="editor">
+    <form id="edit-form">
+      <header><h2 id="edit-title"></h2><button type="button" id="close-dialog" class="quiet" aria-label="Close dialog">×</button></header>
+      <div id="fields"></div>
+      <p id="edit-error" role="alert"></p>
+      <footer><button type="button" id="cancel-dialog" class="quiet">Cancel</button><button type="submit" class="primary" id="save">Save</button></footer>
     </form>
   </dialog>
 </body>
