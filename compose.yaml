@@ -1,0 +1,9 @@
+services:
+  clinic:
+    build: .
+    ports:
+      - "127.0.0.1:4173:4173"
+    volumes:
+      - clinic-data:/app/data
+volumes:
+  clinic-data:

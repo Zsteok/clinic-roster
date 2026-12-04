@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clinic Roster</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="mark" aria-hidden="true">+</span> Clinic Roster</div>
+    <div class="selectors">
+      <label>Clinic <select id="clinic"></select></label>
+      <label>Demo role <select id="role"><option value="admin">Administrator</option><option value="staff">Staff</option><option value="client">Client</option></select></label>
+    </div>
+  </header>
+  <main>
+    <section class="intro"><div><p class="eyebrow">APPOINTMENT MANAGEMENT</p><h1 id="title">Clinic dashboard</h1><p id="description">Loading demo workspace…</p></div><button id="new" type="button" disabled>+ New appointment</button></section>
+    <section id="stats" class="stats" aria-label="Appointment statistics"></section>
+    <section class="panel">
+      <div class="panel-head"><h2>Appointments</h2><span id="timezone"></span></div>
+      <div class="table-wrap"><table><thead><tr><th scope="col">Client</th><th scope="col">Staff member</th><th scope="col">Date and time</th><th scope="col">Status</th><th scope="col">Payment</th><th scope="col">Actions</th></tr></thead><tbody id="appointments"></tbody></table></div>
+    </section>
+    <section class="panel" id="outbox" hidden>
+      <div class="panel-head"><div><h2>Reminder outbox</h2><p>Simulated email delivery</p></div><button id="refresh" type="button" class="secondary">Refresh</button></div>
+      <ul id="reminders"></ul>
+    </section>
+    <p id="notice" role="status"></p>
+  </main>
+  <dialog id="booking">
+    <form id="booking-form">
+      <h2>New appointment</h2>
+      <label id="client-label">Client name <input name="client" maxlength="80" required></label>
+      <label>Staff member <select id="staff" name="staff" required></select></label>
+      <label>Start time <input name="starts" type="datetime-local" required></label>
+      <label>Duration <select name="minutes"><option value="15">15 minutes</option><option value="30" selected>30 minutes</option><option value="45">45 minutes</option><option value="60">60 minutes</option></select></label>
+      <p id="booking-error" role="alert"></p>
+      <div class="dialog-actions"><button id="close" type="button" class="secondary">Close</button><button type="submit">Book appointment</button></div>
+    </form>
+  </dialog>
+</body>
+</html>
