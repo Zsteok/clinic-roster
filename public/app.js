@@ -1,11 +1,45 @@
+import { languages, translate, localizedError, auditSubject } from './i18n.js';
+
 const find = (selector) => document.querySelector(selector);
 const content = find('#content');
 const toolbar = find('#toolbar');
 const clinic = find('#clinic');
 const role = find('#role');
+const languagePicker = find('#language');
 const dialog = find('#editor');
 const form = find('#edit-form');
-const date = new Intl.DateTimeFormat('en-CA', { dateStyle: 'medium', timeStyle: 'short' });
+let locale = languages[0].locale;
+try {
+  const saved = localStorage.getItem('clinic-roster-language');
+  if (languages.some((language) => language.locale === saved)) locale = saved;
+} catch {
+  // The demo can still switch languages when browser storage is unavailable.
+}
+const t = (key, values) => translate(locale, key, values);
+let date;
+let number;
+let percentage;
+let notice = () => '';
+
+function applyLanguage() {
+  document.documentElement.lang = locale;
+  date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
+  number = new Intl.NumberFormat(locale);
+  percentage = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 });
+  for (const element of document.querySelectorAll('[data-i18n]')) {
+    element.textContent = t(element.dataset.i18n);
+  }
+  for (const element of document.querySelectorAll('[data-i18n-label]')) {
+    element.setAttribute('aria-label', t(element.dataset.i18nLabel));
+  }
+  languagePicker.value = locale;
+  find('#notice').textContent = notice();
+  if (session) render();
+  else {
+    document.title = 'Clinic Roster · ' + t('Hospital operations');
+    find('#view-title').textContent = t('Operations overview');
+  }
+}
 const textDate = (value) => date.format(new Date(value));
 const activeStates = ['waiting', 'in_care', 'admitted'];
 let session = null;
@@ -22,7 +56,7 @@ function el(tag, value, className) {
 }
 
 function button(label, action, className = '') {
-  const node = el('button', label, className);
+  const node = el('button', t(label), className);
   node.type = 'button';
   node.addEventListener('click', action);
   return node;
@@ -34,7 +68,7 @@ function human(value) {
 }
 
 function tag(value) {
-  return el('span', human(value), 'tag ' + value.toLowerCase());
+  return el('span', t(value === 'complete' ? 'Completed' : human(value)), 'tag ' + value.toLowerCase());
 }
 
 function actions(...buttons) {
@@ -46,16 +80,16 @@ function actions(...buttons) {
 function table(title, headings, rows, note) {
   const section = el('section', null, 'panel');
   const heading = el('div', null, 'panel-heading');
-  heading.append(el('h2', title));
+  heading.append(el('h2', t(title)));
   if (note) heading.append(el('p', note));
   const scroll = el('div', null, headings.length >= 6 ? 'table-wrap dense' : 'table-wrap');
   scroll.tabIndex = 0;
   scroll.setAttribute('role', 'region');
-  scroll.setAttribute('aria-label', title);
+  scroll.setAttribute('aria-label', t(title));
   const grid = el('table');
   const head = grid.createTHead().insertRow();
   for (const label of headings) {
-    const cell = el('th', label);
+    const cell = el('th', t(label));
     cell.scope = 'col';
     head.append(cell);
   }
@@ -64,15 +98,15 @@ function table(title, headings, rows, note) {
     const row = body.insertRow();
     for (const [index, value] of values.entries()) {
       const cell = row.insertCell();
-      cell.dataset.label = headings[index];
+      cell.dataset.label = t(headings[index]);
       if (value instanceof Node) cell.append(value);
-      else cell.textContent = value ?? '—';
+      else cell.textContent = typeof value === 'number' ? number.format(value) : value ?? '—';
     }
   }
   if (!rows.length) {
     const cell = body.insertRow().insertCell();
     cell.colSpan = headings.length;
-    cell.textContent = 'No matching records.';
+    cell.textContent = t('No matching records.');
   }
   scroll.append(grid);
   section.append(heading, scroll);
@@ -81,10 +115,10 @@ function table(title, headings, rows, note) {
 
 function metrics(entries) {
   const grid = el('section', null, 'metrics');
-  grid.setAttribute('aria-label', 'Key figures');
+  grid.setAttribute('aria-label', t('Key figures'));
   for (const [label, value] of entries) {
     const card = el('article', null, 'metric');
-    card.append(el('span', label, 'metric-label'), el('strong', value));
+    card.append(el('span', t(label), 'metric-label'), el('strong', typeof value === 'number' ? number.format(value) : value));
     grid.append(card);
   }
   return grid;
@@ -107,8 +141,12 @@ function busy(value) {
   clinic.disabled = role.disabled = value;
 }
 
-function setNotice(message) {
-  find('#notice').textContent = message;
+function setNotice(message, appendRefresh = false) {
+  notice = () => {
+    const text = message instanceof Error ? localizedError(locale, message) : t(message);
+    return appendRefresh ? text + ' ' + t('Refresh the workspace to see the update.') : text;
+  };
+  find('#notice').textContent = notice();
 }
 
 async function load(token, mode) {
@@ -135,7 +173,7 @@ async function start() {
     find('#navigation').replaceChildren();
     toolbar.replaceChildren();
     content.replaceChildren();
-    setNotice(error.message);
+    setNotice(error);
   } finally {
     content.setAttribute('aria-busy', 'false');
     busy(false);
@@ -155,7 +193,7 @@ async function mutate(path, payload, message) {
       render();
       setNotice(message);
     } catch {
-      setNotice(message + ' Refresh the workspace to see the update.');
+      setNotice(message, true);
     }
   } finally {
     busy(false);
@@ -164,7 +202,7 @@ async function mutate(path, payload, message) {
 
 function quick(label, path, data, message) {
   return button(label, () => {
-    mutate(path, data, message).catch((error) => setNotice(error.message));
+    mutate(path, data, message).catch((error) => setNotice(error));
   });
 }
 
@@ -174,7 +212,10 @@ function field(type, name, label, options, value, maxLength) {
 
 function select(name, label, choices, value) {
   return field('select', name, label,
-    choices.map((item) => Array.isArray(item) ? item : [item, item]), value);
+    choices.map((item) => {
+      if (Array.isArray(item)) return item;
+      return [item, ['department', 'priority', 'kind'].includes(name) ? t(item) : item];
+    }), value);
 }
 
 function localInput(time) {
@@ -183,13 +224,13 @@ function localInput(time) {
 
 function edit(title, label, definition, onSubmit) {
   if (pending) return;
-  find('#edit-title').textContent = title;
-  find('#save').textContent = label;
+  find('#edit-title').textContent = t(title);
+  find('#save').textContent = t(label);
   find('#edit-error').textContent = '';
   submitForm = onSubmit;
   const fields = definition.map(({ type, name, label, options, value, maxLength }) => {
     const wrapper = el('div', null, 'field');
-    const caption = el('label', label);
+    const caption = el('label', t(label));
     caption.htmlFor = 'field-' + name;
     const input = el(type === 'select' ? 'select' : 'input');
     input.name = name;
@@ -236,7 +277,7 @@ function schedule() {
   const fields = dashboard.role === 'client' ? [] : [field('text', 'client', 'Client name', null, null, 80)];
   fields.push(select('staff', 'Staff member', dashboard.staff),
     field('datetime-local', 'starts', 'Start time', null, localInput(start)),
-    select('minutes', 'Duration', [15, 30, 45, 60].map((n) => [n, n + ' minutes']), 30));
+    select('minutes', 'Duration', [15, 30, 45, 60].map((n) => [n, t('{count} minutes', { count: number.format(n) })]), 30));
   edit('New appointment', 'Book appointment', fields,
     (values) => mutate('/appointments', { ...values, starts: new Date(values.starts).toISOString(), minutes: Number(values.minutes) },
       'Appointment booked.'));
@@ -254,7 +295,7 @@ function assignBed(encounter) {
   }
   const action = encounter.state === 'admitted' ? 'transfer' : 'admit';
   edit(action === 'admit' ? 'Admit patient' : 'Transfer patient', human(action),
-    [select('bed', 'Destination bed', available.map((bed) => [bed.id, bed.label + ' · ' + bed.ward]))],
+    [select('bed', 'Destination bed', available.map((bed) => [bed.id, bed.label + ' · ' + t(bed.ward)]))],
     (values) => mutate('/operations/encounter', { id: encounter.id, action, bed: Number(values.bed) },
       action === 'admit' ? 'Patient admitted.' : 'Patient transferred.'));
 }
@@ -288,7 +329,7 @@ function encounterTable(encounters, title = 'Encounter board') {
       const inCare = item.state === 'in_care' || item.state === 'admitted';
       const patient = el('div', item.name);
       patient.append(el('small', item.reference));
-      return [patient, item.department, textDate(item.arrived), tag(item.priority), tag(item.state), item.bed_label,
+      return [patient, t(item.department), textDate(item.arrived), tag(item.priority), tag(item.state), item.bed_label,
         actions(
           waiting && encounterAction(item.id, 'start', 'Care started.'),
           waiting && quick('Left', '/operations/encounter', { id: item.id, action: 'left' }, 'Departure recorded.'),
@@ -307,11 +348,11 @@ function overview() {
   const active = encounters.filter((item) => activeStates.includes(item.state));
   const load = departments.map((department) => {
     const list = encounters.filter((item) => item.department === department);
-    return [department, counts(list, 'waiting'), counts(list, 'in_care'), counts(list, 'admitted')];
+    return [t(department), counts(list, 'waiting'), counts(list, 'in_care'), counts(list, 'admitted')];
   });
   content.append(metrics([
     ['Waiting', counts(encounters, 'waiting')],
-    ['Beds occupied', counts(beds, 'occupied') + '/' + beds.length],
+    ['Beds occupied', number.format(counts(beds, 'occupied')) + '/' + number.format(beds.length)],
     ['Open orders', counts(orders, 'requested') + counts(orders, 'in_progress')],
     ['Booked appointments', dashboard.appointments.filter((item) => item.status === 'booked').length],
   ]), encounterTable(active.slice(0, 6), 'Active patient flow'),
@@ -320,7 +361,7 @@ function overview() {
 
 function patientDirectory() {
   const filter = el('div', null, 'filter');
-  const label = el('label', 'Search by name or MRN');
+  const label = el('label', t('Search by name or MRN'));
   const input = el('input');
   input.type = 'search';
   label.append(input);
@@ -333,7 +374,7 @@ function patientDirectory() {
         .map((patient) => {
           const history = session.operations.encounters.filter((item) => item.patient === patient.id);
           return [patient.reference, patient.name, history.length, button('View encounters', () => {
-            results.replaceChildren(encounterTable(history, patient.name + ' · Encounter history'));
+            results.replaceChildren(encounterTable(history, patient.name + ' · ' + t('Encounter history')));
           })];
         })));
   }
@@ -349,7 +390,7 @@ function appointments() {
   const cancelled = dashboard.appointments.filter((item) => item.status === 'cancelled').length;
   content.append(metrics([
     ['Total appointments', total], ['Booked', total - cancelled],
-    ['Cancelled', cancelled], ['Cancellation rate', (total ? Math.round(cancelled * 100 / total) : 0) + '%'],
+    ['Cancelled', cancelled], ['Cancellation rate', percentage.format(total ? cancelled / total : 0)],
   ]));
   content.append(table('Appointments', ['Patient', 'Staff member', 'Start time', 'Status', 'Payment', 'Actions'],
     dashboard.appointments.map((item) => {
@@ -367,11 +408,11 @@ function appointments() {
 
 function flow() {
   const filter = el('div', null, 'filter');
-  const label = el('label', 'Department');
+  const label = el('label', t('Department'));
   const select = el('select');
-  select.append(new Option('All departments', ''), ...session.operations.departments.map((item) => new Option(item, item)));
+  select.append(new Option(t('All departments'), ''), ...session.operations.departments.map((item) => new Option(t(item), item)));
   label.append(select);
-  const closed = el('label', 'Show completed encounters');
+  const closed = el('label', t('Show completed encounters'));
   const checkbox = el('input');
   checkbox.type = 'checkbox';
   closed.append(checkbox);
@@ -393,7 +434,7 @@ function wardMap() {
   content.append(metrics(states.map((state) => [human(state), beds.filter((bed) => bed.state === state).length])));
   for (const ward of new Set(beds.map((bed) => bed.ward))) {
     const column = el('section', null, 'ward');
-    column.append(el('h2', ward));
+    column.append(el('h2', t(ward)));
     for (const bed of beds.filter((bed) => bed.ward === ward)) {
       const item = el('article', null, 'bed');
       const headline = el('div');
@@ -418,7 +459,7 @@ function orders() {
   content.append(table('Order worklist', ['Patient', 'Department', 'Service', 'Request', 'Updated', 'Status', 'Actions'],
     session.operations.orders.map((item) => {
       const update = (label, state) => quick(label, '/operations/order-state', { id: item.id, state }, 'Order status updated.');
-      return [item.name, item.department, item.kind, item.description, textDate(item.updated), tag(item.state), actions(
+      return [item.name, t(item.department), t(item.kind), item.description, textDate(item.updated), tag(item.state), actions(
         item.state === 'requested' && update('Start', 'in_progress'),
         item.state === 'in_progress' && update('Complete', 'complete'),
         ['requested', 'in_progress'].includes(item.state) && update('Cancel', 'cancelled'),
@@ -431,7 +472,7 @@ function roster() {
   const headings = ['Staff member', 'Department', 'Starts', 'Ends'];
   if (admin) headings.push('Actions');
   content.append(table('Department coverage', headings, session.operations.shifts.map((item) => {
-    const values = [item.staff, item.department, textDate(item.starts), textDate(item.ends)];
+    const values = [item.staff, t(item.department), textDate(item.starts), textDate(item.ends)];
     if (admin) values.push(quick('Remove shift', '/operations/remove-shift', { id: item.id }, 'Shift removed.'));
     return values;
   })));
@@ -441,7 +482,7 @@ function activity() {
   const { dashboard, operations } = session;
   content.append(
     table('Audit trail', ['Action', 'Record', 'Role', 'Time'],
-      operations.audit.map((item) => [item.action, item.subject, human(item.actor), textDate(item.created)])),
+      operations.audit.map((item) => [t(item.action), auditSubject(locale, item.subject), t(human(item.actor)), textDate(item.created)])),
     table('Demo reminder outbox', ['Patient', 'Due', 'Status'],
       dashboard.reminders.map((item) => [item.client, textDate(item.due), tag(item.state)])),
   );
@@ -466,10 +507,10 @@ function visibleViews() {
 
 function render() {
   const [label, title, description, body] = views[view];
-  document.title = label + ' · Clinic Roster';
+  document.title = t(label) + ' · Clinic Roster';
   find('#hospital-name').textContent = session.dashboard.name;
-  find('#view-title').textContent = title;
-  find('#view-description').textContent = description;
+  find('#view-title').textContent = t(title);
+  find('#view-description').textContent = t(description);
   const navigation = find('#navigation');
   navigation.replaceChildren(...visibleViews().map((name) => {
     const item = button(views[name][0], () => {
@@ -492,7 +533,7 @@ function render() {
       render();
       setNotice('Workspace refreshed.');
     } catch (error) {
-      setNotice(error.message);
+      setNotice(error);
     } finally {
       busy(false);
     }
@@ -509,23 +550,44 @@ function render() {
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (pending) return;
+  const invalid = form.querySelector(':invalid');
+  if (invalid) {
+    find('#edit-error').textContent = t('Check the highlighted field.');
+    invalid.focus();
+    return;
+  }
   const save = find('#save');
   save.disabled = true;
   find('#edit-error').textContent = '';
   try {
     await submitForm(Object.fromEntries(new FormData(form)));
   } catch (error) {
-    find('#edit-error').textContent = error.message;
+    find('#edit-error').textContent = localizedError(locale, error);
   } finally {
     save.disabled = false;
   }
 });
 for (const selector of ['#close-dialog', '#cancel-dialog']) find(selector).addEventListener('click', () => dialog.close());
+languagePicker.replaceChildren(...languages.map(({ locale, name }) => {
+  const option = new Option(name, locale);
+  option.lang = locale;
+  return option;
+}));
+languagePicker.addEventListener('change', () => {
+  locale = languagePicker.value;
+  try {
+    localStorage.setItem('clinic-roster-language', locale);
+  } catch {
+    // Keep the current selection for this page when storage is unavailable.
+  }
+  applyLanguage();
+});
+applyLanguage();
 clinic.addEventListener('change', start);
 role.addEventListener('change', start);
 try {
   clinic.replaceChildren(...(await api('/clinics')).map(({ id, name }) => new Option(name, id)));
   await start();
 } catch (error) {
-  setNotice(error.message);
+  setNotice(error);
 }

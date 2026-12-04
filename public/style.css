@@ -21,7 +21,7 @@ h1, h2, h3, p { margin: 0; }
   gap: 16px; align-items: center; background: var(--white); border-bottom: 1px solid var(--ink);
 }
 .identity { display: flex; gap: 12px; align-items: center; font-size: 1.25rem; font-weight: 750; line-height: 1.1; letter-spacing: -.04em; }
-.identity small { display: block; margin-top: 4px; color: var(--muted); font-size: .62rem; letter-spacing: .13em; }
+.identity small { display: block; margin-top: 4px; color: var(--muted); font-size: .62rem; letter-spacing: .13em; text-transform: uppercase; }
 .wordmark { width: 37px; height: 37px; display: grid; place-items: center; color: white; background: var(--red); font-size: 1.8rem; line-height: 1; }
 .context { display: flex; gap: 12px; flex-wrap: wrap; }
 .context label { display: grid; gap: 3px; color: var(--muted); font-weight: 700; font-size: .72rem; }
@@ -31,7 +31,7 @@ nav { display: grid; gap: 2px; }
 nav button { text-align: left; padding: 11px 12px; border: 0; border-left: 3px solid transparent; font-weight: 700; }
 nav button[aria-current] { color: var(--red-dark); border-left-color: var(--red); background: #f5e5df; }
 .offline { margin-top: auto; padding: 12px 8px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: .8rem; }
-.offline span { display: inline-block; width: 7px; height: 7px; margin-right: 6px; background: var(--red); }
+.offline > span[aria-hidden] { display: inline-block; width: 7px; height: 7px; margin-right: 6px; background: var(--red); }
 main { width: 100%; max-width: 1600px; margin: 0 auto; padding: clamp(22px,4vw,52px); }
 .view-header { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: end; gap: 18px; border-top: 4px solid var(--red); padding-top: 20px; }
 .overline { font-size: .72rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; color: var(--red-dark); }
@@ -111,4 +111,17 @@ dialog footer { justify-content: end; }
   .dense td { display: flex; gap: 12px; align-items: baseline; padding: 5px 0; border: 0; }
   .dense td::before { content: attr(data-label); flex: 0 0 88px; font-size: .71rem; font-weight: 750; }
   .dense td[colspan]::before { content: none; }
+}
+.language-control { display: grid; gap: 6px; padding: 0 8px; }
+.language-control label { font-weight: 700; color: var(--muted); font-size: .78rem; }
+.language-control select { width: 100%; }
+.skip-link { position: absolute; z-index: 2; left: 12px; top: 12px; transform: translateY(-160%); padding: 8px 12px; background: white; color: var(--ink); }
+.skip-link:focus { transform: none; }
+:lang(zh-Hant), :lang(ja) { overflow-wrap: anywhere; }
+h1:lang(zh-Hant), h1:lang(ja) { line-height: 1.15; letter-spacing: -.035em; }
+h1:lang(de), h1:lang(fr), h1:lang(es) { max-width: 17ch; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .sidebar { gap: 0; }
+  .language-control { display: flex; align-items: center; gap: 10px; padding: 8px 14px; }
+  .language-control select { width: auto; min-width: 120px; }
 }

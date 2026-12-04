@@ -1,6 +1,6 @@
 # Clinic Roster
 
-Clinic Roster is an offline hospital operations demo for two fictional hospital tenants. It brings outpatient scheduling, patient flow, ward capacity, diagnostic worklists, staffing, and operational reporting into an English-language workspace.
+Clinic Roster is an offline hospital operations demo for two fictional hospital tenants. It brings outpatient scheduling, patient flow, ward capacity, diagnostic worklists, staffing, and operational reporting into a multilingual workspace.
 
 ![Hospital operations overview](docs/operations-overview.png)
 
@@ -9,6 +9,10 @@ Clinic Roster is an offline hospital operations demo for two fictional hospital 
 Run `node server.ts` with Node.js 24 or later, then open [the local demo](http://localhost:4173). On Windows, run `powershell -ExecutionPolicy Bypass -File .\start.ps1` to start with Node.js on the path or the bundled Codex Node runtime. The application has no package dependencies, external assets, or runtime network calls. SQLite data persists in `data/clinic.sqlite` beside the server.
 
 Docker users can run `docker compose up --build`. The initial image pull requires an internet connection if the base image is absent. Docker stores data in a named volume.
+
+## Interface language
+
+Choose **Language** at the top of the left sidebar. English, Traditional Chinese, Japanese, German, French, and Spanish are available offline. The browser remembers your selection on this device. The interface, workflow labels, and date and number formats follow that selection. Names and staff-entered notes retain their original text.
 
 ## Walkthrough
 

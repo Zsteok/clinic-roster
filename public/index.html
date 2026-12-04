@@ -8,19 +8,24 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main" data-i18n="Skip to content">Skip to content</a>
   <header class="masthead">
-    <div class="identity"><span class="wordmark" aria-hidden="true">+</span><div>Clinic Roster<small>HOSPITAL OPERATIONS</small></div></div>
+    <div class="identity"><span class="wordmark" aria-hidden="true">+</span><div>Clinic Roster<small data-i18n="Hospital operations">Hospital operations</small></div></div>
     <div class="context">
-      <label>Hospital <select id="clinic"></select></label>
-      <label>Demo role <select id="role"><option value="admin">Administrator</option><option value="staff">Staff</option><option value="client">Client</option></select></label>
+      <label><span data-i18n="Hospital">Hospital</span><select id="clinic"></select></label>
+      <label><span data-i18n="Demo role">Demo role</span><select id="role"><option value="admin" data-i18n="Administrator">Administrator</option><option value="staff" data-i18n="Staff">Staff</option><option value="client" data-i18n="Client">Client</option></select></label>
     </div>
   </header>
   <div class="workspace">
     <aside class="sidebar">
-      <nav id="navigation" aria-label="Workspace"></nav>
-      <p class="offline"><span aria-hidden="true"></span>Offline demo</p>
+      <div class="language-control">
+        <label for="language" data-i18n="Language">Language</label>
+        <select id="language"></select>
+      </div>
+      <nav id="navigation" aria-label="Workspace" data-i18n-label="Workspace"></nav>
+      <p class="offline"><span aria-hidden="true"></span><span class="offline-label" data-i18n="Offline demo">Offline demo</span></p>
     </aside>
-    <main id="main">
+    <main id="main" tabindex="-1">
       <header class="view-header">
         <div><p class="overline" id="hospital-name"></p><h1 id="view-title">Operations overview</h1><p class="subtitle" id="view-description"></p></div>
         <div class="toolbar" id="toolbar"></div>
@@ -29,12 +34,12 @@
       <div id="content" aria-busy="true"></div>
     </main>
   </div>
-  <dialog id="editor">
-    <form id="edit-form">
-      <header><h2 id="edit-title"></h2><button type="button" id="close-dialog" class="quiet" aria-label="Close dialog">×</button></header>
+  <dialog id="editor" aria-labelledby="edit-title">
+    <form id="edit-form" novalidate>
+      <header><h2 id="edit-title"></h2><button type="button" id="close-dialog" class="quiet" aria-label="Close dialog" data-i18n-label="Close dialog">×</button></header>
       <div id="fields"></div>
       <p id="edit-error" role="alert"></p>
-      <footer><button type="button" id="cancel-dialog" class="quiet">Cancel</button><button type="submit" class="primary" id="save">Save</button></footer>
+      <footer><button type="button" id="cancel-dialog" class="quiet" data-i18n="Cancel">Cancel</button><button type="submit" class="primary" id="save" data-i18n="Save">Save</button></footer>
     </form>
   </dialog>
 </body>
